@@ -28,7 +28,8 @@ var documents = map[string]string{
 	"orders.json": `select coalesce(json_agg(x), '[]') from (select o.id, o.title, o.amount_minor, o.currency, o.status, o.created_at, case when o.buyer_id = $1 then 'buyer' else 'seller' end as role,
 		(select json_agg(json_build_object('status', e.status, 'at', e.created_at) order by e.id) from order_events e where e.order_id = o.id) as history
 		from order_state o where $1 in (o.buyer_id, o.seller_id)) x`,
-	"messages.json":      `select coalesce(json_agg(x order by x.created_at), '[]') from (select m.conversation_id, m.body, m.media_id, m.created_at from messages m where m.sender_id = $1) x`,
+	"messages.json":      `select coalesce(json_agg(x order by x.created_at), '[]') from (select m.conversation_id, m.body, encode(m.ciphertext, 'base64') as ciphertext, m.media_id, m.created_at from messages m where m.sender_id = $1) x`,
+	"e2e_key.json":       `select coalesce(json_agg(x), '[]') from (select encode(public_key, 'base64') as public_key, encode(sealed_key, 'base64') as sealed_key, encode(salt, 'base64') as salt, updated_at from e2e_keys where user_id = $1) x`,
 	"notifications.json": `select coalesce(json_agg(x), '[]') from (select kind, subject_type, subject_id, created_at, read_at from notifications where user_id = $1) x`,
 }
 

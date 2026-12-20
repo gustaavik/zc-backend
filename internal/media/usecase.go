@@ -65,6 +65,21 @@ func (s *Service) Upload(ctx context.Context, ownerID, path string, size int64) 
 	return m, err
 }
 
+// UploadBlob stores an end-to-end encrypted file as is: the server can't read, check or convert it.
+func (s *Service) UploadBlob(ctx context.Context, ownerID, path string, size int64) (Media, error) {
+	if size > MaxBlobBytes {
+		return Media{}, core.Invalid("file_too_large")
+	}
+	m := Media{OwnerID: ownerID, Kind: "blob", Status: "ready", Mime: "application/octet-stream", Key: newKey("media/"), Size: size}
+	m.OutKey = m.Key
+	if err := s.putFile(ctx, m.Key, m.Mime, path); err != nil {
+		return Media{}, err
+	}
+	var err error
+	m.ID, err = s.Repo.Create(ctx, m)
+	return m, err
+}
+
 func (s *Service) uploadImage(ctx context.Context, ownerID, path, mime string, size int64) (Media, error) {
 	p, err := s.Codec.Probe(ctx, path)
 	if err != nil {

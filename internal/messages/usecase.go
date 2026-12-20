@@ -16,6 +16,15 @@ type Service struct {
 
 const maxMembers = 20
 
+// Sizes of the browser's E2E blobs (see frontend/src/lib/e2e.ts); anything else is garbage.
+const (
+	publicKeyLen  = 1216         // X-Wing public key
+	sealedKeyLen  = 12 + 32 + 16 // AES-GCM iv, 32-byte seed, tag
+	saltLen       = 16
+	wrappedKeyLen = 1120 + 32 + 16 // X-Wing ciphertext, AES-GCM-wrapped 32-byte message key + tag
+	maxCiphertext = 64 << 10       // 5000 characters of text plus the attachment's key, padded
+)
+
 func (s *Service) List(ctx context.Context, viewer string) ([]Conversation, error) {
 	return s.Repo.List(ctx, viewer)
 }
@@ -54,19 +63,28 @@ func (s *Service) Messages(ctx context.Context, user, convID string, p core.Page
 	if err := s.member(ctx, convID, user); err != nil {
 		return nil, err
 	}
-	return s.Repo.Messages(ctx, convID, p)
+	return s.Repo.Messages(ctx, user, convID, p)
 }
 
 // Send stores the message and delivers it live to every member's tabs, and by push to the others.
-func (s *Service) Send(ctx context.Context, sender, convID, body string, mediaID *string) (Message, error) {
+// The returned message carries the sender's own key.
+func (s *Service) Send(ctx context.Context, sender, convID string, out Outgoing) (Message, error) {
 	if err := s.member(ctx, convID, sender); err != nil {
 		return Message{}, err
 	}
-	body = strings.TrimSpace(body)
-	if body == "" && mediaID == nil {
+	members, err := s.Repo.MemberIDs(ctx, convID)
+	if err != nil {
+		return Message{}, err
+	}
+	out.Body = strings.TrimSpace(out.Body)
+	if out.Ciphertext != nil {
+		if err := checkSealed(out, members); err != nil {
+			return Message{}, err
+		}
+	} else if out.Body == "" && out.MediaID == nil {
 		return Message{}, core.Invalid("message_empty")
 	}
-	id, err := s.Repo.Send(ctx, convID, sender, body, mediaID)
+	id, err := s.Repo.Send(ctx, convID, sender, out)
 	if err != nil {
 		return Message{}, err
 	}
@@ -74,15 +92,52 @@ func (s *Service) Send(ctx context.Context, sender, convID, body string, mediaID
 	if err != nil {
 		return Message{}, err
 	}
-	members, _ := s.Repo.MemberIDs(ctx, convID)
 	name, _ := s.Repo.DisplayName(ctx, sender)
 	for _, u := range members {
+		if out.Keys != nil {
+			m.Key = out.Keys[u]
+		}
 		s.Live.Message(u, m)
 		if u != sender && s.Push != nil {
 			go s.Push.Push(context.WithoutCancel(ctx), u, "message", name, "/messages/"+convID)
 		}
 	}
+	m.Key = out.Keys[sender]
 	return m, nil
+}
+
+// checkSealed wants exactly one well-formed wrapped key per member, so nobody is silently left unable to read.
+func checkSealed(out Outgoing, members []string) error {
+	if out.Body != "" || len(out.Ciphertext) == 0 || len(out.Ciphertext) > maxCiphertext || len(out.Keys) != len(members) {
+		return core.Invalid("message_invalid")
+	}
+	for _, u := range members {
+		if len(out.Keys[u]) != wrappedKeyLen {
+			return core.Invalid("message_invalid")
+		}
+	}
+	return nil
+}
+
+// KeyPair returns the user's sealed key pair, core.ErrNotFound before setup.
+func (s *Service) KeyPair(ctx context.Context, user string) (KeyPair, error) {
+	return s.Repo.KeyPair(ctx, user)
+}
+
+// SetKeyPair sets up, or replaces, the user's key pair. Replacing it makes older messages unreadable to them.
+func (s *Service) SetKeyPair(ctx context.Context, user string, k KeyPair) error {
+	if len(k.PublicKey) != publicKeyLen || len(k.SealedKey) != sealedKeyLen || len(k.Salt) != saltLen {
+		return core.Invalid("key_invalid")
+	}
+	return s.Repo.SetKeyPair(ctx, user, k)
+}
+
+// PublicKeys returns the members' public keys; members without one are missing from the map.
+func (s *Service) PublicKeys(ctx context.Context, user, convID string) (map[string][]byte, error) {
+	if err := s.member(ctx, convID, user); err != nil {
+		return nil, err
+	}
+	return s.Repo.PublicKeys(ctx, convID)
 }
 
 func (s *Service) MarkRead(ctx context.Context, user, convID string) error {

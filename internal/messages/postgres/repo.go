@@ -3,6 +3,7 @@ package postgres
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -16,10 +17,10 @@ type Repo struct{ DB pg.DB }
 var _ messages.Repository = Repo{}
 
 const selectConversation = `select c.id, c.last_message_at,
-	x.body, x.sender_id, x.created_at, x.media_id is not null,
+	x.body, x.sender_id, x.created_at, x.media_id is not null, x.ciphertext, decode(x.keys->>$1::text, 'base64'),
 	(select count(*) from messages y where y.conversation_id = c.id and y.sender_id <> $1 and y.created_at > me.last_read_at)
 	from conversations c join conversation_members me on me.conversation_id = c.id and me.user_id = $1
-	left join lateral (select body, sender_id, created_at, media_id from messages x
+	left join lateral (select body, sender_id, created_at, media_id, ciphertext, keys from messages x
 		where x.conversation_id = c.id order by x.id desc limit 1) x on true`
 
 func (r Repo) conversations(ctx context.Context, viewer, sql string, args ...any) ([]messages.Conversation, error) {
@@ -27,8 +28,9 @@ func (r Repo) conversations(ctx context.Context, viewer, sql string, args ...any
 		var body, sender *string
 		var at *time.Time
 		var media *bool
-		if err = row.Scan(&c.ID, &c.LastMessageAt, &body, &sender, &at, &media, &c.Unread); err == nil && body != nil {
-			c.Last = &messages.Preview{Body: *body, SenderID: *sender, CreatedAt: *at, HasMedia: *media}
+		var sealed messages.Sealed
+		if err = row.Scan(&c.ID, &c.LastMessageAt, &body, &sender, &at, &media, &sealed.Ciphertext, &sealed.Key, &c.Unread); err == nil && body != nil {
+			c.Last = &messages.Preview{Body: *body, SenderID: *sender, CreatedAt: *at, HasMedia: *media, Sealed: sealed}
 		}
 		return
 	}, sql, args...)
@@ -102,35 +104,44 @@ func (r Repo) IsMember(ctx context.Context, convID, user string) (ok bool, err e
 	return
 }
 
-var selectMessage = `select x.id, x.conversation_id, x.body, x.created_at, ` + pg.UserCols("u") + `,
+// selectMessage takes the reader's id as $1 (null for none) to pick out their wrapped key.
+var selectMessage = `select x.id, x.conversation_id, x.body, x.created_at, x.ciphertext, decode(x.keys->>$1::text, 'base64'), ` + pg.UserCols("u") + `,
 	m.id, m.kind, m.status, m.width, m.height
 	from messages x join users u on u.id = x.sender_id left join media m on m.id = x.media_id`
 
 func scanMessage(row pg.Row) (x messages.Message, err error) {
 	var mid, kind, status *string
 	var w, h *int
-	dest := append([]any{&x.ID, &x.ConversationID, &x.Body, &x.CreatedAt}, pg.UserDest(&x.Sender)...)
+	dest := append([]any{&x.ID, &x.ConversationID, &x.Body, &x.CreatedAt, &x.Ciphertext, &x.Key}, pg.UserDest(&x.Sender)...)
 	if err = row.Scan(append(dest, &mid, &kind, &status, &w, &h)...); err == nil && mid != nil {
 		x.Media = &core.MediaRef{ID: *mid, Kind: *kind, Status: *status, Width: w, Height: h}
 	}
 	return
 }
 
-func (r Repo) Messages(ctx context.Context, convID string, p core.Page) ([]messages.Message, error) {
-	return pg.List(ctx, r.DB, scanMessage, selectMessage+` where x.conversation_id = $1 and ($2::uuid is null or x.id < $2)
-		order by x.id desc limit $3`, convID, p.Before, p.Limit)
+func (r Repo) Messages(ctx context.Context, viewer, convID string, p core.Page) ([]messages.Message, error) {
+	return pg.List(ctx, r.DB, scanMessage, selectMessage+` where x.conversation_id = $2 and ($3::uuid is null or x.id < $3)
+		order by x.id desc limit $4`, viewer, convID, p.Before, p.Limit)
 }
 
-func (r Repo) Send(ctx context.Context, convID, sender, body string, mediaID *string) (id string, err error) {
-	err = r.DB.QueryRow(ctx, `with m as (insert into messages (conversation_id, sender_id, body, media_id)
-			values ($1, $2, $3, (select id from media where id = $4::uuid and owner_id = $2)) returning id, created_at),
+func (r Repo) Send(ctx context.Context, convID, sender string, out messages.Outgoing) (id string, err error) {
+	var keys *string // jsonb; byte slices encode as base64
+	if out.Keys != nil {
+		b, err := json.Marshal(out.Keys)
+		if err != nil {
+			return "", err
+		}
+		keys = new(string(b))
+	}
+	err = r.DB.QueryRow(ctx, `with m as (insert into messages (conversation_id, sender_id, body, media_id, ciphertext, keys)
+			values ($1, $2, $3, (select id from media where id = $4::uuid and owner_id = $2), $5, $6::jsonb) returning id, created_at),
 		c as (update conversations set last_message_at = (select created_at from m) where id = $1)
-		select id from m`, convID, sender, body, mediaID).Scan(&id)
+		select id from m`, convID, sender, out.Body, out.MediaID, out.Ciphertext, keys).Scan(&id)
 	return
 }
 
 func (r Repo) Message(ctx context.Context, id string) (messages.Message, error) {
-	return scanMessage(r.DB.QueryRow(ctx, selectMessage+` where x.id = $1`, id))
+	return scanMessage(r.DB.QueryRow(ctx, selectMessage+` where x.id = $2`, nil, id))
 }
 
 func (r Repo) MemberIDs(ctx context.Context, convID string) ([]string, error) {
@@ -145,4 +156,32 @@ func (r Repo) DisplayName(ctx context.Context, user string) (name string, err er
 func (r Repo) MarkRead(ctx context.Context, convID, user string) error {
 	_, err := r.DB.Exec(ctx, `update conversation_members set last_read_at = now() where conversation_id = $1 and user_id = $2`, convID, user)
 	return err
+}
+
+func (r Repo) KeyPair(ctx context.Context, user string) (k messages.KeyPair, err error) {
+	err = r.DB.QueryRow(ctx, `select public_key, sealed_key, salt from e2e_keys where user_id = $1`, user).
+		Scan(&k.PublicKey, &k.SealedKey, &k.Salt)
+	return
+}
+
+func (r Repo) SetKeyPair(ctx context.Context, user string, k messages.KeyPair) error {
+	_, err := r.DB.Exec(ctx, `insert into e2e_keys (user_id, public_key, sealed_key, salt) values ($1, $2, $3, $4)
+		on conflict (user_id) do update set public_key = $2, sealed_key = $3, salt = $4, updated_at = now()`,
+		user, k.PublicKey, k.SealedKey, k.Salt)
+	return err
+}
+
+func (r Repo) PublicKeys(ctx context.Context, convID string) (map[string][]byte, error) {
+	type row struct {
+		user string
+		key  []byte
+	}
+	rows, err := pg.List(ctx, r.DB, func(rw pg.Row) (x row, err error) { return x, rw.Scan(&x.user, &x.key) },
+		`select k.user_id, k.public_key from conversation_members m join e2e_keys k on k.user_id = m.user_id
+		where m.conversation_id = $1`, convID)
+	keys := make(map[string][]byte, len(rows))
+	for _, x := range rows {
+		keys[x.user] = x.key
+	}
+	return keys, err
 }

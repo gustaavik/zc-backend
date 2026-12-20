@@ -17,7 +17,7 @@ import (
 
 type Handler struct{ Svc *media.Service }
 
-// Public: GET /{id}, GET /{id}/poster. Logged in: POST / (multipart field "file").
+// Public: GET /{id}, GET /{id}/poster. Logged in: POST / (multipart field "file"; ?encrypted=1 stores it untouched).
 func (h *Handler) Routes(r chi.Router) {
 	r.Get("/{id}", httpx.Handler(h.serve).ServeHTTP)
 	r.Get("/{id}/{variant}", httpx.Handler(h.serve).ServeHTTP)
@@ -44,7 +44,11 @@ func (h *Handler) upload(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return core.Invalid("file_too_large")
 	}
-	m, err := h.Svc.Upload(r.Context(), httpx.Me(r), tmp.Name(), size)
+	upload := h.Svc.Upload
+	if r.URL.Query().Get("encrypted") == "1" {
+		upload = h.Svc.UploadBlob
+	}
+	m, err := upload(r.Context(), httpx.Me(r), tmp.Name(), size)
 	if err != nil {
 		return err
 	}

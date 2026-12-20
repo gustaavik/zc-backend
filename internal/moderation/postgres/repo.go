@@ -27,7 +27,7 @@ const preview = `left join lateral (
 	union all select e.title || E'\n' || e.description, u.handle::text, '/events/' || e.id from events e join users u on u.id = e.host_id where r.subject_type = 'event' and e.id = r.subject_id
 	union all select c.name || E'\n' || c.description, u.handle::text, '/c/' || c.slug from communities c join users u on u.id = c.owner_id where r.subject_type = 'community' and c.id = r.subject_id
 	union all select u.display_name || E'\n' || u.bio, u.handle::text, '/u/' || u.handle from users u where r.subject_type = 'user' and u.id = r.subject_id
-	union all select m.body, u.handle::text, null from messages m join users u on u.id = m.sender_id where r.subject_type = 'message' and m.id = r.subject_id
+	union all select case when m.ciphertext is null then m.body else '[end-to-end encrypted]' end, u.handle::text, null from messages m join users u on u.id = m.sender_id where r.subject_type = 'message' and m.id = r.subject_id
 ) s(text, author, link) on true`
 
 func (r Repo) Open(ctx context.Context) ([]moderation.Report, error) {

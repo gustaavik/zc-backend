@@ -11,7 +11,9 @@ import (
 const (
 	MaxImageBytes = 20 << 20
 	MaxVideoBytes = 500 << 20
-	maxVideoSecs  = 600
+	// MaxBlobBytes caps encrypted attachments, which the browser decrypts in memory.
+	MaxBlobBytes = 100 << 20
+	maxVideoSecs = 600
 )
 
 type Media struct {
