@@ -143,12 +143,18 @@ func (s *Service) findOrCreate(ctx context.Context, provider string, c Claims, l
 	case link != nil:
 		id = *link
 	case c.Email != "" && c.EmailVerified:
-		id, err = s.Repo.UserByEmail(ctx, c.Email)
+		var hasPassword bool
+		id, hasPassword, err = s.Repo.UserByEmail(ctx, c.Email)
 		if errors.Is(err, core.ErrNotFound) {
 			id, err = s.createUser(ctx, c)
 		}
 		if err != nil {
 			return "", err
+		}
+		// Password signups never prove the email, so anyone could have opened this account first.
+		// The owner logs in with the password and links the provider from settings instead.
+		if hasPassword {
+			return "", core.Conflict("email_in_use")
 		}
 	default:
 		return "", core.Invalid("oauth_no_email")

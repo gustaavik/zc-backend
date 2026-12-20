@@ -4,6 +4,7 @@ package postgres
 import (
 	"context"
 
+	"zencial/internal/core"
 	"zencial/internal/moderation"
 	"zencial/internal/platform/pg"
 )
@@ -47,6 +48,13 @@ func (r Repo) Subject(ctx context.Context, id string) (stype, sid string, err er
 	return
 }
 
+// removeMedia deletes the media shown with a subject, returning its storage keys.
+var removeMedia = map[string]string{
+	"post":    `select id from media where id in (select media_id from post_media where post_id = $1)`,
+	"listing": `select id from media where id in (select media_id from listing_media where listing_id = $1)`,
+	"message": `select media_id from messages where id = $1 and media_id is not null`,
+}
+
 var remove = map[string]string{
 	"post":      `update posts set deleted_at = now() where id = $1`,
 	"comment":   `delete from comments where id = $1`,
@@ -56,13 +64,28 @@ var remove = map[string]string{
 	"message":   `delete from messages where id = $1`,
 }
 
-func (r Repo) Remove(ctx context.Context, stype, sid string) error {
+func (r Repo) Remove(ctx context.Context, stype, sid string) (keys []string, err error) {
 	q, ok := remove[stype]
 	if !ok {
-		return nil
+		return nil, nil
 	}
-	_, err := r.DB.Exec(ctx, q, sid)
-	return err
+	err = r.DB.Tx(ctx, func(tx pg.DB) error {
+		if mq, ok := removeMedia[stype]; ok {
+			if keys, err = pg.Strings(ctx, tx, `with gone as (delete from media where id in (`+mq+`) returning key, out_key, poster_key)
+				select k from gone, unnest(array[key, out_key, poster_key]) k where k is not null`, sid); err != nil {
+				return err
+			}
+		}
+		n, err := tx.Exec(ctx, q, sid)
+		if err == nil && n == 0 && stype == "listing" {
+			return core.Conflict("orders_open") // rolls back the media delete too
+		}
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return keys, nil
 }
 
 func (r Repo) Close(ctx context.Context, stype, sid, by, status string) error {

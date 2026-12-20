@@ -15,7 +15,8 @@ type Repo struct{ DB pg.DB }
 var _ oauth.Repository = Repo{}
 
 func (r Repo) SaveState(ctx context.Context, s oauth.State) error {
-	_, err := r.DB.Exec(ctx, `insert into oauth_states (state, provider, verifier, nonce, link_user, next, expires_at)
+	_, err := r.DB.Exec(ctx, `with old as (delete from oauth_states where expires_at < now())
+		insert into oauth_states (state, provider, verifier, nonce, link_user, next, expires_at)
 		values ($1, $2, $3, $4, $5, $6, $7)`, s.State, s.Provider, s.Verifier, s.Nonce, s.LinkUser, s.Next, s.ExpiresAt)
 	return err
 }
@@ -50,8 +51,8 @@ func (r Repo) MarkVerified(ctx context.Context, user string) error {
 	return err
 }
 
-func (r Repo) UserByEmail(ctx context.Context, email string) (id string, err error) {
-	err = r.DB.QueryRow(ctx, `select id from users where email = $1`, email).Scan(&id)
+func (r Repo) UserByEmail(ctx context.Context, email string) (id string, hasPassword bool, err error) {
+	err = r.DB.QueryRow(ctx, `select id, password_hash is not null from users where email = $1`, email).Scan(&id, &hasPassword)
 	return
 }
 

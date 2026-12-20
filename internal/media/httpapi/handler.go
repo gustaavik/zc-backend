@@ -66,7 +66,7 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request) error {
 	hd.Set("Content-Length", strconv.FormatInt(obj.Length, 10))
 	hd.Set("Accept-Ranges", "bytes")
 	// Keys are random names and never rewritten.
-	hd.Set("Cache-Control", "public, max-age=31536000, immutable")
+	hd.Set("Cache-Control", "private, max-age=86400")
 	hd.Set("X-Content-Type-Options", "nosniff")
 	status := http.StatusOK
 	if obj.ContentRange != "" {

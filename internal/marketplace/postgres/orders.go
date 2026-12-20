@@ -177,7 +177,10 @@ func (r Orders) SetPayouts(ctx context.Context, account string, enabled bool) er
 }
 
 func (r Orders) RefundedByProvider(ctx context.Context, paymentIntent string) error {
-	_, err := r.DB.Exec(ctx, `insert into order_events (order_id, status)
-		select id, 'refunded' from order_state where id in (select order_id from order_events where payment_intent = $1) and status in ('paid', 'shipped')`, paymentIntent)
+	// Same effect as Refund: the listing is for sale again.
+	_, err := r.DB.Exec(ctx, `with e as (insert into order_events (order_id, status)
+			select id, 'refunded' from order_state where id in (select order_id from order_events where payment_intent = $1) and status in ('paid', 'shipped')
+			returning order_id)
+		update listings set status = 'active' where status = 'reserved' and id in (select listing_id from orders where id in (select order_id from e))`, paymentIntent)
 	return err
 }

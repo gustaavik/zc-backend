@@ -102,4 +102,16 @@ func TestWebhookMarksOrderPaidOnce(t *testing.T) {
 	if _, err := pool.Exec(ctx, `insert into order_events (order_id, status) values ($1, 'pending')`, order); err == nil {
 		t.Fatal("paid order went back to pending")
 	}
+
+	// A refund made in the Stripe dashboard puts the listing back on sale, like an in-app refund.
+	payload = fmt.Sprintf(`{"id":"evt_r%s","object":"event","type":"charge.refunded","api_version":"%s",
+		"data":{"object":{"id":"ch_%s","object":"charge","refunded":true,"payment_intent":"pi_%s"}}}`, sfx, stripeapi.APIVersion, sfx, sfx)
+	signed = webhook.GenerateTestSignedPayload(&webhook.UnsignedPayload{Payload: []byte(payload), Secret: "whsec_test"})
+	if code := send(signed.Header); code != http.StatusOK {
+		t.Fatalf("refund webhook status %d", code)
+	}
+	must(pool.QueryRow(ctx, `select o.status, l.status from order_state o join listings l on l.id = o.listing_id where o.id = $1`, order).Scan(&status, &lstatus))
+	if status != "refunded" || lstatus != "active" {
+		t.Fatalf("after provider refund: order %s, listing %s", status, lstatus)
+	}
 }

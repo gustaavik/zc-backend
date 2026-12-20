@@ -52,6 +52,9 @@ Rules of thumb:
 to this service and everything else to the SvelteKit server. Postgres and S3 stay internal.
 
 Before going live:
+- Postgres: Coolify generates `SERVICE_PASSWORD_POSTGRESADMIN` (superuser `postgres`, admin work only) and
+  `SERVICE_PASSWORD_POSTGRES` (role `zencial`, which the API uses; it owns its database but is no superuser).
+  `deploy/initdb/` creates that role, and only runs when the Postgres volume is empty.
 - `api vapid` prints a Web Push key pair. Set both, or push subscriptions break on every restart.
 - Stripe: create the webhook endpoint `https://zencial.net/api/payments/webhook` with **API version matching stripe-go v86**
   (`stripe.APIVersion`), events `checkout.session.completed`, `checkout.session.expired`, `account.updated`, `charge.refunded`.

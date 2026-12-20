@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strings"
+	"time"
 
 	"zencial/internal/core"
 )
@@ -16,7 +18,8 @@ type Service struct {
 }
 
 func (s *Service) Subscribe(ctx context.Context, user string, sub Subscription) error {
-	if sub.Endpoint == "" || sub.P256dh == "" || sub.Auth == "" || len(sub.Endpoint) > 2000 {
+	// Browsers' push services are always https; anything else would make us POST into our own network.
+	if !strings.HasPrefix(sub.Endpoint, "https://") || sub.P256dh == "" || sub.Auth == "" || len(sub.Endpoint) > 2000 {
 		return core.Invalid("invalid")
 	}
 	return s.Repo.Save(ctx, user, sub)
@@ -40,6 +43,8 @@ func (s *Service) Push(ctx context.Context, userID, kind, actorName, url string)
 	if s.Presence != nil && s.Presence.Online(userID) {
 		return
 	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
 	locale, err := s.Repo.Locale(ctx, userID)
 	if err != nil {
 		return

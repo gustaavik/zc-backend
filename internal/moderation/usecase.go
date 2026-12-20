@@ -2,12 +2,17 @@ package moderation
 
 import (
 	"context"
+	"log/slog"
 	"strings"
 
 	"zencial/internal/core"
+	"zencial/internal/media"
 )
 
-type Service struct{ Repo Repository }
+type Service struct {
+	Repo  Repository
+	Blobs media.Blobs
+}
 
 func (s *Service) Report(ctx context.Context, reporter, subjectType, subjectID, reason string) error {
 	return s.Repo.Create(ctx, reporter, subjectType, subjectID, strings.TrimSpace(reason))
@@ -42,8 +47,17 @@ func (s *Service) Resolve(ctx context.Context, admin, reportID, action string) e
 	}
 	status := "dismissed"
 	if action == "remove" {
-		if err := s.Repo.Remove(ctx, stype, sid); err != nil {
+		keys, err := s.Repo.Remove(ctx, stype, sid)
+		if err != nil {
 			return err
+		}
+		// Removed means gone: the files go too, not only the post that showed them.
+		if len(keys) > 0 {
+			go func() {
+				if err := s.Blobs.Delete(context.WithoutCancel(ctx), keys...); err != nil {
+					slog.Error("removed content: blob delete failed", "err", err)
+				}
+			}()
 		}
 		status = "resolved"
 	}

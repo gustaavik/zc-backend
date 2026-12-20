@@ -156,6 +156,7 @@ func run() error {
 
 	mediaSvc := &media.Service{Repo: mediapg.Repo{DB: db}, Blobs: blobs, Codec: ffmpeg.Transcoder{}}
 	go mediaSvc.RunWorker(ctx)
+	go mediaSvc.RunCleanup(ctx)
 
 	userRepo, postRepo, communityRepo, eventRepo := userpg.Repo{DB: db}, postpg.Repo{DB: db}, communitypg.Repo{DB: db}, eventpg.Repo{DB: db}
 	listingRepo := marketpg.Listings{DB: db}
@@ -171,7 +172,7 @@ func run() error {
 	market := &markethttp.Handler{Listings: listingSvc, Payments: paymentSvc}
 
 	r := chi.NewRouter()
-	r.Use(middleware.RealIP, middleware.Recoverer, metricsMiddleware, sameOrigin(base.Host))
+	r.Use(clientIP, middleware.Recoverer, metricsMiddleware, sameOrigin(base.Host))
 	r.Get("/health", func(w http.ResponseWriter, r *http.Request) {
 		if err := pool.Ping(r.Context()); err != nil {
 			http.Error(w, "db down", http.StatusServiceUnavailable)
@@ -200,7 +201,7 @@ func run() error {
 			market.Routes(r)
 			(&messagehttp.Handler{Svc: &messages.Service{Repo: messagepg.Repo{DB: db}, Live: messagehttp.Live{Hub: hub}, Push: pushSvc}}).Routes(r)
 			(&gdprhttp.Handler{Svc: &gdpr.Service{Repo: gdprpg.Repo{DB: db}, Blobs: blobs}, SecureCookie: secure}).Routes(r)
-			(&moderationhttp.Handler{Svc: &moderation.Service{Repo: moderationpg.Repo{DB: db}}}).Routes(r)
+			(&moderationhttp.Handler{Svc: &moderation.Service{Repo: moderationpg.Repo{DB: db}, Blobs: blobs}}).Routes(r)
 			(&pushhttp.Handler{Svc: pushSvc}).Routes(r)
 			(&notificationhttp.Handler{Svc: notifySvc}).Routes(r)
 			r.Get("/search", (&searchhttp.Handler{Svc: &search.Service{People: userRepo, Posts: postRepo,
@@ -238,6 +239,17 @@ func migrate(db *pgxpool.Pool) error {
 
 // sameOrigin rejects cross-site state changes. SameSite=Lax cookies already block most CSRF;
 // this also covers same-site subdomains.
+// clientIP takes the client address from X-Real-Ip, which Traefik always overwrites with the real one.
+// Not chi's RealIP: that also trusts True-Client-IP, which clients can set freely to dodge rate limits.
+func clientIP(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if ip := r.Header.Get("X-Real-Ip"); ip != "" {
+			r.RemoteAddr = ip
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 func sameOrigin(host string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -132,8 +132,9 @@ const topScore = `((1 + (select count(*) from reactions r where r.subject_type =
 
 func (r Repo) Feed(ctx context.Context, viewer string, q posts.FeedQuery) ([]posts.Post, error) {
 	if q.Top {
-		return r.list(ctx, selectPost+feedWhere+` and p.created_at > now() - interval '7 days'
-			order by `+topScore+` desc, p.id desc offset $2 limit $3`, viewer, q.Offset, q.Limit)
+		// Score only the newest 500 posts the viewer can see, so the cost doesn't grow with the site.
+		return r.list(ctx, selectPost+` where p.id in (select p.id from posts p`+feedWhere+` and p.created_at > now() - interval '7 days'
+			order by p.id desc limit 500) order by `+topScore+` desc, p.id desc offset $2 limit $3`, viewer, q.Offset, q.Limit)
 	}
 	return r.list(ctx, selectPost+feedWhere+` and ($2::uuid is null or p.id < $2)
 		order by p.id desc limit $3`, viewer, q.Before, q.Limit)

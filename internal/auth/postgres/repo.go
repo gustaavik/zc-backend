@@ -25,7 +25,8 @@ func (r Repo) UserByEmail(ctx context.Context, email string) (id, hash string, e
 }
 
 func (r Repo) CreateSession(ctx context.Context, h []byte, userID string, exp time.Time) error {
-	_, err := r.DB.Exec(ctx, `insert into sessions (token_hash, user_id, expires_at) values ($1, $2, $3)`, h, userID, exp)
+	_, err := r.DB.Exec(ctx, `with old as (delete from sessions where user_id = $2 and expires_at < now())
+		insert into sessions (token_hash, user_id, expires_at) values ($1, $2, $3)`, h, userID, exp)
 	return err
 }
 
@@ -40,7 +41,8 @@ func (r Repo) DeleteSession(ctx context.Context, h []byte) error {
 }
 
 func (r Repo) CreateReset(ctx context.Context, h []byte, userID string, exp time.Time) error {
-	_, err := r.DB.Exec(ctx, `insert into password_resets (token_hash, user_id, expires_at) values ($1, $2, $3)`, h, userID, exp)
+	_, err := r.DB.Exec(ctx, `with old as (delete from password_resets where expires_at < now())
+		insert into password_resets (token_hash, user_id, expires_at) values ($1, $2, $3)`, h, userID, exp)
 	return err
 }
 

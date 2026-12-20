@@ -63,13 +63,16 @@ services:
   postgres:
     image: postgres:18
     environment:
-      POSTGRES_USER: zencial
-      POSTGRES_PASSWORD: ${SERVICE_PASSWORD_POSTGRES}
-      POSTGRES_DB: zencial
-    volumes: [pgdata:/var/lib/postgresql]
+      # Superuser for admin work only; the API uses the "zencial" role made by initdb/ (no superuser).
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${SERVICE_PASSWORD_POSTGRESADMIN}
+      APP_DB_PASSWORD: ${SERVICE_PASSWORD_POSTGRES}
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ./initdb:/docker-entrypoint-initdb.d:ro
     mem_limit: 1g
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "zencial"]
+      test: ["CMD", "pg_isready", "-U", "zencial", "-d", "zencial"]
       interval: 5s
 
   s3:

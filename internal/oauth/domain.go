@@ -36,7 +36,8 @@ type Repository interface {
 	// ClaimIdentity links the identity to user unless it is linked already, and returns its owner.
 	ClaimIdentity(ctx context.Context, provider, subject, user string) (owner string, err error)
 	MarkVerified(ctx context.Context, user string) error
-	UserByEmail(ctx context.Context, email string) (string, error)
+	// UserByEmail also says whether the account has a password.
+	UserByEmail(ctx context.Context, email string) (id string, hasPassword bool, err error)
 	// CreateUser returns ok false when the handle is taken.
 	CreateUser(ctx context.Context, email, handle, name string) (id string, ok bool, err error)
 }

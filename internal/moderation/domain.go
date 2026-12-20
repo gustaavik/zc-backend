@@ -25,8 +25,9 @@ type Repository interface {
 	Create(ctx context.Context, reporter, subjectType, subjectID, reason string) error
 	Open(ctx context.Context) ([]Report, error)
 	Subject(ctx context.Context, reportID string) (subjectType, subjectID string, err error)
-	// Remove deletes the reported content. Users are never deleted here; that is a manual decision.
-	Remove(ctx context.Context, subjectType, subjectID string) error
+	// Remove deletes the reported content and its media, returning the media's storage keys.
+	// Users are never deleted here; that is a manual decision.
+	Remove(ctx context.Context, subjectType, subjectID string) (keys []string, err error)
 	// Close resolves every open report about the same thing.
 	Close(ctx context.Context, subjectType, subjectID, by, status string) error
 	IsAdmin(ctx context.Context, user string) (bool, error)

@@ -126,7 +126,11 @@ func (s *Service) RunWorker(ctx context.Context) {
 			time.Sleep(5 * time.Second)
 			continue
 		}
-		if err := s.processVideo(ctx, m); err != nil {
+		// Below the 30-minute reclaim, so a stuck ffmpeg is killed before another worker takes the video.
+		jobCtx, cancel := context.WithTimeout(ctx, 20*time.Minute)
+		err = s.processVideo(jobCtx, m)
+		cancel()
+		if err != nil {
 			slog.Error("video transcode failed", "media", m.ID, "err", err)
 			s.Repo.MarkFailed(ctx, m.ID)
 		}
@@ -181,6 +185,28 @@ func (s *Service) processVideo(ctx context.Context, m Media) error {
 }
 
 // Open returns the processed blob for a media id; variant "poster" gives a video's poster frame.
+// RunCleanup deletes uploads that were never attached to anything within a day, hourly.
+func (s *Service) RunCleanup(ctx context.Context) {
+	t := time.NewTicker(time.Hour)
+	defer t.Stop()
+	for {
+		keys, err := s.Repo.DeleteOrphans(ctx, 24*time.Hour)
+		if err != nil && !errors.Is(err, context.Canceled) {
+			slog.Error("orphan cleanup failed", "err", err)
+		}
+		if len(keys) > 0 {
+			if err := s.Blobs.Delete(ctx, keys...); err != nil {
+				slog.Error("orphan blob delete failed", "err", err)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
 func (s *Service) Open(ctx context.Context, id, variant, rng string) (*Object, error) {
 	m, err := s.Repo.Get(ctx, id)
 	if err != nil {

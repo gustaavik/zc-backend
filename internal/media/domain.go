@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"time"
 )
 
 const (
@@ -38,6 +39,8 @@ type Repository interface {
 	MarkReady(ctx context.Context, id, outKey, posterKey string, w, h int) error
 	// MarkFailed gives up after the third attempt; earlier failures are retried.
 	MarkFailed(ctx context.Context, id string) error
+	// DeleteOrphans removes media older than age that nothing uses and returns their storage keys.
+	DeleteOrphans(ctx context.Context, age time.Duration) ([]string, error)
 }
 
 // Blobs is object storage.
