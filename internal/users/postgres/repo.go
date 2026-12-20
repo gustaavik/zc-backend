@@ -15,14 +15,14 @@ var _ users.Repository = Repo{}
 
 func (r Repo) Account(ctx context.Context, id string) (a users.Account, err error) {
 	err = r.DB.QueryRow(ctx, `select id, email, handle, display_name, bio, location, avatar_id, cover_id, locale,
-		is_admin, verified_at is not null, password_hash is not null,
+		is_admin, verified_at is not null, password_hash is not null, email_verified_at is not null,
 		array(select provider from oauth_identities o where o.user_id = users.id),
 		(select count(*) from notifications n where n.user_id = users.id and n.read_at is null),
 		(select count(*) from conversation_members cm join messages m on m.conversation_id = cm.conversation_id
 			where cm.user_id = users.id and m.created_at > cm.last_read_at and m.sender_id <> users.id)
 		from users where id = $1`, id).
 		Scan(&a.ID, &a.Email, &a.Handle, &a.DisplayName, &a.Bio, &a.Location, &a.AvatarID, &a.CoverID, &a.Locale,
-			&a.IsAdmin, &a.Verified, &a.HasPassword, &a.Providers, &a.UnreadNotifications, &a.UnreadMessages)
+			&a.IsAdmin, &a.Verified, &a.HasPassword, &a.EmailVerified, &a.Providers, &a.UnreadNotifications, &a.UnreadMessages)
 	return
 }
 

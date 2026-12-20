@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/mail"
 	"regexp"
 	"strings"
@@ -54,7 +55,40 @@ func (s *Service) Signup(ctx context.Context, in Signup) (token string, err erro
 	if err != nil {
 		return "", err // email or handle in use → conflict "taken"
 	}
+	// A mail outage mustn't block signup: the user can ask for a new link from the banner.
+	go func() {
+		if err := s.sendVerification(context.WithoutCancel(ctx), id, in.Email); err != nil {
+			slog.Error("verification email failed", "user", id, "err", err)
+		}
+	}()
 	return s.NewSession(ctx, id)
+}
+
+func (s *Service) sendVerification(ctx context.Context, userID, email string) error {
+	token := newToken()
+	if err := s.Repo.CreateVerification(ctx, hashToken(token), userID, time.Now().Add(verifyTTL)); err != nil {
+		return err
+	}
+	link := fmt.Sprintf("%s/verify?token=%s", s.BaseURL, token)
+	return s.Mail.Send(email, "Zencial: bekræft din e-mail / confirm your email",
+		"Brug linket for at bekræfte din e-mailadresse (gælder i 48 timer):\nUse this link to confirm your email address (valid for 48 hours):\n\n"+link+"\n")
+}
+
+// ResendVerification mails a fresh link, unless the email is already confirmed.
+func (s *Service) ResendVerification(ctx context.Context, userID string) error {
+	email, verified, err := s.Repo.EmailStatus(ctx, userID)
+	if err != nil || verified {
+		return err
+	}
+	return s.sendVerification(ctx, userID, email)
+}
+
+func (s *Service) VerifyEmail(ctx context.Context, token string) error {
+	err := s.Repo.ConsumeVerification(ctx, hashToken(token))
+	if errors.Is(err, core.ErrNotFound) {
+		return core.Invalid("verify_expired")
+	}
+	return err
 }
 
 func (s *Service) Login(ctx context.Context, email, password string) (string, error) {

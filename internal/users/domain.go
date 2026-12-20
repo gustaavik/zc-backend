@@ -12,7 +12,7 @@ import (
 type Account struct {
 	ID, Email, Handle, DisplayName, Bio, Location, Locale string
 	AvatarID, CoverID                                     *string
-	IsAdmin, Verified, HasPassword                        bool
+	IsAdmin, Verified, HasPassword, EmailVerified         bool
 	Providers                                             []string // linked sign-in providers
 	UnreadNotifications, UnreadMessages                   int
 }

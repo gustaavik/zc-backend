@@ -1,4 +1,4 @@
-// Package auth handles signup, login, sessions and password resets.
+// Package auth handles signup, login, sessions, email confirmation and password resets.
 package auth
 
 import (
@@ -9,6 +9,7 @@ import (
 const (
 	SessionTTL = 30 * 24 * time.Hour
 	resetTTL   = time.Hour
+	verifyTTL  = 48 * time.Hour
 )
 
 type Signup struct {
@@ -24,6 +25,11 @@ type Repository interface {
 	DeleteSession(ctx context.Context, tokenHash []byte) error
 	CreateReset(ctx context.Context, tokenHash []byte, userID string, exp time.Time) error
 	ConsumeReset(ctx context.Context, tokenHash []byte) (string, error)
+	CreateVerification(ctx context.Context, tokenHash []byte, userID string, exp time.Time) error
+	// ConsumeVerification marks the token's user's email confirmed; core.ErrNotFound for an unknown or expired token.
+	ConsumeVerification(ctx context.Context, tokenHash []byte) error
+	// EmailStatus returns the user's email and whether it is confirmed.
+	EmailStatus(ctx context.Context, userID string) (email string, verified bool, err error)
 	// SetPassword also logs the user out everywhere.
 	SetPassword(ctx context.Context, userID, hash string) error
 }

@@ -53,6 +53,8 @@ func (h *Handler) Routes(r chi.Router) {
 		r.Post("/login", httpx.Handler(h.login).ServeHTTP)
 		r.Post("/reset/request", httpx.Handler(h.requestReset).ServeHTTP)
 		r.Post("/reset", httpx.Handler(h.reset).ServeHTTP)
+		r.Post("/verify", httpx.Handler(h.verify).ServeHTTP)
+		r.With(httpx.Require).Post("/verify/resend", httpx.Handler(h.resend).ServeHTTP)
 	})
 	r.Post("/logout", httpx.Handler(h.logout).ServeHTTP)
 }
@@ -119,6 +121,24 @@ func (h *Handler) reset(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	if err := h.Svc.ResetPassword(r.Context(), in.Token, in.Password); err != nil {
+		return err
+	}
+	return httpx.NoContent(w)
+}
+
+func (h *Handler) verify(w http.ResponseWriter, r *http.Request) error {
+	var in struct{ Token string }
+	if err := httpx.Decode(w, r, &in); err != nil {
+		return err
+	}
+	if err := h.Svc.VerifyEmail(r.Context(), in.Token); err != nil {
+		return err
+	}
+	return httpx.NoContent(w)
+}
+
+func (h *Handler) resend(w http.ResponseWriter, r *http.Request) error {
+	if err := h.Svc.ResendVerification(r.Context(), httpx.Me(r)); err != nil {
 		return err
 	}
 	return httpx.NoContent(w)

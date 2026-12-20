@@ -58,7 +58,7 @@ func (r Repo) UserByEmail(ctx context.Context, email string) (id string, hasPass
 
 func (r Repo) CreateUser(ctx context.Context, email, handle, name string) (string, bool, error) {
 	var id string
-	err := r.DB.QueryRow(ctx, `insert into users (email, handle, display_name) values ($1, $2, $3)
+	err := r.DB.QueryRow(ctx, `insert into users (email, handle, display_name, email_verified_at) values ($1, $2, $3, now())
 		on conflict (handle) do nothing returning id`, email, handle, name).Scan(&id)
 	if errors.Is(err, core.ErrNotFound) {
 		return "", false, nil

@@ -77,6 +77,7 @@ type account struct {
 	IsAdmin             bool     `json:"is_admin"`
 	Verified            bool     `json:"verified"`
 	HasPassword         bool     `json:"has_password"`
+	EmailVerified       bool     `json:"email_verified"`
 	Providers           []string `json:"providers"`
 	UnreadNotifications int      `json:"unread_notifications"`
 	UnreadMessages      int      `json:"unread_messages"`
@@ -88,7 +89,7 @@ func accountOf(a users.Account) account {
 		providers = []string{}
 	}
 	return account{a.ID, a.Email, a.Handle, a.DisplayName, a.Bio, a.Location, a.AvatarID, a.CoverID, a.Locale,
-		a.IsAdmin, a.Verified, a.HasPassword, providers, a.UnreadNotifications, a.UnreadMessages}
+		a.IsAdmin, a.Verified, a.HasPassword, a.EmailVerified, providers, a.UnreadNotifications, a.UnreadMessages}
 }
 
 type profile struct {

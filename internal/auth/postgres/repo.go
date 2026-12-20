@@ -51,6 +51,26 @@ func (r Repo) ConsumeReset(ctx context.Context, h []byte) (id string, err error)
 	return
 }
 
+func (r Repo) CreateVerification(ctx context.Context, h []byte, userID string, exp time.Time) error {
+	_, err := r.DB.Exec(ctx, `with old as (delete from email_verifications where expires_at < now())
+		insert into email_verifications (token_hash, user_id, expires_at) values ($1, $2, $3)`, h, userID, exp)
+	return err
+}
+
+// ConsumeVerification also drops the user's other links, which are no longer needed.
+func (r Repo) ConsumeVerification(ctx context.Context, h []byte) error {
+	var id string
+	return r.DB.QueryRow(ctx, `with t as (delete from email_verifications where token_hash = $1 and expires_at > now() returning user_id),
+		u as (update users set email_verified_at = coalesce(email_verified_at, now()) where id = (select user_id from t)),
+		rest as (delete from email_verifications where user_id = (select user_id from t) and token_hash <> $1)
+		select user_id from t`, h).Scan(&id)
+}
+
+func (r Repo) EmailStatus(ctx context.Context, userID string) (email string, verified bool, err error) {
+	err = r.DB.QueryRow(ctx, `select email, email_verified_at is not null from users where id = $1`, userID).Scan(&email, &verified)
+	return
+}
+
 func (r Repo) SetPassword(ctx context.Context, userID, hash string) error {
 	_, err := r.DB.Exec(ctx, `with u as (update users set password_hash = $2 where id = $1)
 		delete from sessions where user_id = $1`, userID, hash)
