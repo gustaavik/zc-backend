@@ -1,5 +1,9 @@
 # Zencial API
 
+[Zencial](https://zencial.net) is an open-source social network built and hosted in the EU: posts, friends, communities,
+events, a marketplace and end-to-end encrypted messages, with no ad tracking and no algorithm you can't switch off.
+This repo is the API; the web app is [zc-frontend](https://github.com/gustaavik/zc-frontend).
+
 Go 1.27 + Postgres 18 + S3 (RustFS locally). Serves everything under `/api` on `:8080`, Prometheus metrics on `:9091`.
 
 ## Run locally
