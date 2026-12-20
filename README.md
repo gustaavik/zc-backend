@@ -86,3 +86,10 @@ Operating it: use the server's kubeconfig (`/etc/rancher/k3s/k3s.yaml`, with the
 
 Known limits (search `shortcut:` in the code): the WebSocket hub and login rate limiter are in-process, so run one API replica,
 or move them to Postgres LISTEN/NOTIFY and a shared store first.
+
+## Open source
+
+Zencial is open source: web app at [gustaavik/zc-frontend](https://github.com/gustaavik/zc-frontend),
+API at [gustaavik/zc-backend](https://github.com/gustaavik/zc-backend).
+Licensed under the AGPL-3.0 with attribution terms (see [LICENSE](LICENSE)): you may use, change and host it,
+but keep the copyright and "based on Zencial" notice, publish your changes, and don't present it as your own work.
