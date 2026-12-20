@@ -93,3 +93,5 @@ Zencial is open source: web app at [gustaavik/zc-frontend](https://github.com/gu
 API at [gustaavik/zc-backend](https://github.com/gustaavik/zc-backend).
 Licensed under the AGPL-3.0 with attribution terms (see [LICENSE](LICENSE)): you may use, change and host it,
 but keep the copyright and "based on Zencial" notice, publish your changes, and don't present it as your own work.
+
+Want to help? See [CONTRIBUTING.md](CONTRIBUTING.md).
