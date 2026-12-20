@@ -50,7 +50,7 @@ func (r Repo) Subject(ctx context.Context, id string) (stype, sid string, err er
 var remove = map[string]string{
 	"post":      `update posts set deleted_at = now() where id = $1`,
 	"comment":   `delete from comments where id = $1`,
-	"listing":   `delete from listings where id = $1 and not exists (select 1 from orders o where o.listing_id = listings.id and o.status in ('pending', 'paid', 'shipped'))`,
+	"listing":   `delete from listings where id = $1 and not exists (select 1 from order_state o where o.listing_id = listings.id and o.status in ('pending', 'paid', 'shipped'))`,
 	"event":     `delete from events where id = $1`,
 	"community": `delete from communities where id = $1`,
 	"message":   `delete from messages where id = $1`,

@@ -39,7 +39,7 @@ func TestWebhookMarksOrderPaidOnce(t *testing.T) {
 	t.Cleanup(pool.Close) // registered first, so it runs after the data cleanup
 
 	sfx := fmt.Sprint(time.Now().UnixNano() % 1e9)
-	var seller, buyer, listing, order string
+	var seller, buyer, listing string
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -48,17 +48,20 @@ func TestWebhookMarksOrderPaidOnce(t *testing.T) {
 	}
 	must(pool.QueryRow(ctx, `insert into users (email, handle, display_name) values ($1, $2, 'S') returning id`, "s"+sfx+"@t.dk", "s_"+sfx).Scan(&seller))
 	must(pool.QueryRow(ctx, `insert into users (email, handle, display_name) values ($1, $2, 'B') returning id`, "b"+sfx+"@t.dk", "b_"+sfx).Scan(&buyer))
-	t.Cleanup(func() {
-		pool.Exec(ctx, `delete from orders where id = $1`, order)
-		pool.Exec(ctx, `delete from users where id in ($1, $2)`, seller, buyer)
-	})
+	// The order itself stays: orders are append-only, deleting the users only unlinks it.
+	t.Cleanup(func() { pool.Exec(ctx, `delete from users where id in ($1, $2)`, seller, buyer) })
 	must(pool.QueryRow(ctx, `insert into listings (seller_id, title, price_minor) values ($1, 'Cykel', 10000) returning id`, seller).Scan(&listing))
-	must(pool.QueryRow(ctx, `insert into orders (listing_id, buyer_id, seller_id, title, amount_minor, fee_minor, currency, checkout_session)
-		values ($1, $2, $3, 'Cykel', 10000, 500, 'DKK', $4) returning id`, listing, buyer, seller, "cs_"+sfx).Scan(&order))
+	db := pg.New(pool)
+	orders := postgres.Orders{DB: db}
+	order, err := orders.Create(ctx, marketplace.NewOrder{ListingID: listing, BuyerID: buyer, SellerID: seller, Title: "Cykel", Currency: "DKK", Amount: 10000, Fee: 500})
+	must(err)
+	must(orders.SetCheckout(ctx, order, "cs_"+sfx))
+	if _, err := orders.Create(ctx, marketplace.NewOrder{ListingID: listing, BuyerID: buyer, SellerID: seller, Title: "Cykel", Currency: "DKK", Amount: 1, Fee: 0}); err == nil {
+		t.Fatal("second live order on one listing was allowed")
+	}
 
 	notify := &countNotify{}
-	db := pg.New(pool)
-	h := &Handler{Payments: &marketplace.PaymentService{Orders: postgres.Orders{DB: db}, Listings: postgres.Listings{DB: db},
+	h := &Handler{Payments: &marketplace.PaymentService{Orders: orders, Listings: postgres.Listings{DB: db},
 		Gateway: stripe.Gateway{WebhookSecret: "whsec_test"}, Notify: notify}}
 	payload := fmt.Sprintf(`{"id":"evt_%s","object":"event","type":"checkout.session.completed","api_version":"%s",
 		"data":{"object":{"id":"cs_%s","object":"checkout.session","payment_status":"paid","payment_intent":"pi_%s"}}}`, sfx, stripeapi.APIVersion, sfx, sfx)
@@ -80,8 +83,23 @@ func TestWebhookMarksOrderPaidOnce(t *testing.T) {
 		}
 	}
 	var status, lstatus string
-	must(pool.QueryRow(ctx, `select o.status, l.status from orders o join listings l on l.id = o.listing_id where o.id = $1`, order).Scan(&status, &lstatus))
+	must(pool.QueryRow(ctx, `select o.status, l.status from order_state o join listings l on l.id = o.listing_id where o.id = $1`, order).Scan(&status, &lstatus))
 	if status != "paid" || lstatus != "reserved" || notify.n != 1 {
 		t.Fatalf("order %s, listing %s, notifications %d", status, lstatus, notify.n)
+	}
+	var history string
+	must(pool.QueryRow(ctx, `select string_agg(status || coalesce(':' || checkout_session, '') || coalesce(':' || payment_intent, ''), ' ' order by id)
+		from order_events where order_id = $1`, order).Scan(&history))
+	if want := "pending pending:cs_" + sfx + " paid:pi_" + sfx; history != want {
+		t.Fatalf("history %q, want %q", history, want)
+	}
+	for _, q := range []string{`update orders set title = 'x' where id = $1`, `delete from orders where id = $1`,
+		`update order_events set status = 'completed' where order_id = $1`, `delete from order_events where order_id = $1`} {
+		if _, err := pool.Exec(ctx, q, order); err == nil {
+			t.Fatalf("allowed: %s", q)
+		}
+	}
+	if _, err := pool.Exec(ctx, `insert into order_events (order_id, status) values ($1, 'pending')`, order); err == nil {
+		t.Fatal("paid order went back to pending")
 	}
 }

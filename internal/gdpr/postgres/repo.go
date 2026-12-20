@@ -18,14 +18,16 @@ var _ gdpr.Repository = Repo{}
 var documents = map[string]string{
 	"profile.json": `select row_to_json(x) from (select id, email, handle, display_name, bio, location, locale, created_at, verified_at
 		from users where id = $1) x`,
-	"posts.json":         `select coalesce(json_agg(x order by x.created_at), '[]') from (select id, target_type, target_id, body, shared_post_id, created_at, edited_at from posts where author_id = $1 and deleted_at is null) x`,
-	"comments.json":      `select coalesce(json_agg(x order by x.created_at), '[]') from (select id, post_id, parent_id, body, created_at from comments where author_id = $1) x`,
-	"reactions.json":     `select coalesce(json_agg(x), '[]') from (select subject_type, subject_id, kind, created_at from reactions where user_id = $1) x`,
-	"friends.json":       `select coalesce(json_agg(x), '[]') from (select u.handle, u.display_name, f.status, f.created_at from friendships f join users u on u.id = case when f.requester_id = $1 then f.addressee_id else f.requester_id end where $1 in (f.requester_id, f.addressee_id)) x`,
-	"communities.json":   `select coalesce(json_agg(x), '[]') from (select c.slug, c.name, m.role, m.status, m.created_at from community_members m join communities c on c.id = m.community_id where m.user_id = $1) x`,
-	"events.json":        `select coalesce(json_agg(x), '[]') from (select e.id, e.title, e.starts_at, r.status, e.host_id = $1 as host from event_rsvps r join events e on e.id = r.event_id where r.user_id = $1) x`,
-	"listings.json":      `select coalesce(json_agg(x), '[]') from (select id, title, description, price_minor, currency, category, condition, location, status, created_at from listings where seller_id = $1) x`,
-	"orders.json":        `select coalesce(json_agg(x), '[]') from (select id, title, amount_minor, currency, status, created_at, case when buyer_id = $1 then 'buyer' else 'seller' end as role from orders where $1 in (buyer_id, seller_id)) x`,
+	"posts.json":       `select coalesce(json_agg(x order by x.created_at), '[]') from (select id, target_type, target_id, body, shared_post_id, created_at, edited_at from posts where author_id = $1 and deleted_at is null) x`,
+	"comments.json":    `select coalesce(json_agg(x order by x.created_at), '[]') from (select id, post_id, parent_id, body, created_at from comments where author_id = $1) x`,
+	"reactions.json":   `select coalesce(json_agg(x), '[]') from (select subject_type, subject_id, kind, created_at from reactions where user_id = $1) x`,
+	"friends.json":     `select coalesce(json_agg(x), '[]') from (select u.handle, u.display_name, f.status, f.created_at from friendships f join users u on u.id = case when f.requester_id = $1 then f.addressee_id else f.requester_id end where $1 in (f.requester_id, f.addressee_id)) x`,
+	"communities.json": `select coalesce(json_agg(x), '[]') from (select c.slug, c.name, m.role, m.status, m.created_at from community_members m join communities c on c.id = m.community_id where m.user_id = $1) x`,
+	"events.json":      `select coalesce(json_agg(x), '[]') from (select e.id, e.title, e.starts_at, r.status, e.host_id = $1 as host from event_rsvps r join events e on e.id = r.event_id where r.user_id = $1) x`,
+	"listings.json":    `select coalesce(json_agg(x), '[]') from (select id, title, description, price_minor, currency, category, condition, location, status, created_at from listings where seller_id = $1) x`,
+	"orders.json": `select coalesce(json_agg(x), '[]') from (select o.id, o.title, o.amount_minor, o.currency, o.status, o.created_at, case when o.buyer_id = $1 then 'buyer' else 'seller' end as role,
+		(select json_agg(json_build_object('status', e.status, 'at', e.created_at) order by e.id) from order_events e where e.order_id = o.id) as history
+		from order_state o where $1 in (o.buyer_id, o.seller_id)) x`,
 	"messages.json":      `select coalesce(json_agg(x order by x.created_at), '[]') from (select m.conversation_id, m.body, m.media_id, m.created_at from messages m where m.sender_id = $1) x`,
 	"notifications.json": `select coalesce(json_agg(x), '[]') from (select kind, subject_type, subject_id, created_at, read_at from notifications where user_id = $1) x`,
 }
@@ -44,7 +46,7 @@ func (r Repo) Media(ctx context.Context, user string) ([]gdpr.StoredMedia, error
 }
 
 func (r Repo) Account(ctx context.Context, user string) (handle string, open bool, err error) {
-	err = r.DB.QueryRow(ctx, `select handle, exists (select 1 from orders where $1 in (buyer_id, seller_id)
+	err = r.DB.QueryRow(ctx, `select handle, exists (select 1 from order_state where $1 in (buyer_id, seller_id)
 		and status in ('pending', 'paid', 'shipped')) from users where id = $1`, user).Scan(&handle, &open)
 	return
 }

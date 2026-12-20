@@ -108,7 +108,7 @@ func (r Listings) SellerID(ctx context.Context, id string) (seller string, err e
 }
 
 func (r Listings) HasOpenOrder(ctx context.Context, id string) (open bool, err error) {
-	err = r.DB.QueryRow(ctx, `select exists (select 1 from orders where listing_id = $1 and status in ('pending', 'paid', 'shipped'))`, id).Scan(&open)
+	err = r.DB.QueryRow(ctx, `select exists (select 1 from order_state where listing_id = $1 and status in ('pending', 'paid', 'shipped'))`, id).Scan(&open)
 	return
 }
 
