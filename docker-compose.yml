@@ -1,0 +1,30 @@
+# Local development stack. Run the API with `go run ./cmd/api` against it.
+services:
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: zencial
+      POSTGRES_PASSWORD: zencial
+      POSTGRES_DB: zencial
+    ports: ["5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "zencial"]
+      interval: 5s
+
+  rustfs:
+    image: rustfs/rustfs:latest
+    environment:
+      RUSTFS_ACCESS_KEY: rustfsadmin
+      RUSTFS_SECRET_KEY: rustfsadmin
+      RUSTFS_CONSOLE_ENABLE: "true"
+    ports: ["9000:9000", "9001:9001"]
+    volumes: [rustfs:/data]
+
+  mailpit:
+    image: axllent/mailpit:latest
+    ports: ["2525:1025", "8025:8025"]
+
+volumes:
+  pgdata:
+  rustfs:
