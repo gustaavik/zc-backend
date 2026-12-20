@@ -1,0 +1,151 @@
+// Package httpapi serves auth over HTTP and owns the session cookie.
+package httpapi
+
+import (
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"golang.org/x/time/rate"
+
+	"zencial/internal/auth"
+	"zencial/internal/platform/httpx"
+)
+
+const CookieName = "zc_session"
+
+// SetSession writes the session cookie; an empty token with maxAge -1 clears it.
+func SetSession(w http.ResponseWriter, token string, maxAge int, secure bool) {
+	http.SetCookie(w, &http.Cookie{
+		Name: CookieName, Value: token, Path: "/", MaxAge: maxAge,
+		HttpOnly: true, Secure: secure, SameSite: http.SameSiteLaxMode,
+	})
+}
+
+func ClearSession(w http.ResponseWriter, secure bool) { SetSession(w, "", -1, secure) }
+
+// Middleware attaches the session's user id to the request context.
+func Middleware(svc *auth.Service) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if c, err := r.Cookie(CookieName); err == nil {
+				if id := svc.Authenticate(r.Context(), c.Value); id != "" {
+					r = r.WithContext(httpx.WithUser(r.Context(), id))
+				}
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+type Handler struct {
+	Svc          *auth.Service
+	SecureCookie bool
+}
+
+func (h *Handler) Routes(r chi.Router) {
+	r.Use(limitPerIP(rate.Every(6*time.Second), 10))
+	r.Post("/signup", httpx.Handler(h.signup).ServeHTTP)
+	r.Post("/login", httpx.Handler(h.login).ServeHTTP)
+	r.Post("/logout", httpx.Handler(h.logout).ServeHTTP)
+	r.Post("/reset/request", httpx.Handler(h.requestReset).ServeHTTP)
+	r.Post("/reset", httpx.Handler(h.reset).ServeHTTP)
+}
+
+func (h *Handler) loggedIn(w http.ResponseWriter, token string) error {
+	SetSession(w, token, int(auth.SessionTTL.Seconds()), h.SecureCookie)
+	return httpx.NoContent(w)
+}
+
+func (h *Handler) signup(w http.ResponseWriter, r *http.Request) error {
+	var in struct {
+		Email       string `json:"email"`
+		Password    string `json:"password"`
+		Handle      string `json:"handle"`
+		DisplayName string `json:"display_name"`
+		Locale      string `json:"locale"`
+	}
+	if err := httpx.Decode(w, r, &in); err != nil {
+		return err
+	}
+	token, err := h.Svc.Signup(r.Context(), auth.Signup(in))
+	if err != nil {
+		return err
+	}
+	return h.loggedIn(w, token)
+}
+
+func (h *Handler) login(w http.ResponseWriter, r *http.Request) error {
+	var in struct{ Email, Password string }
+	if err := httpx.Decode(w, r, &in); err != nil {
+		return err
+	}
+	token, err := h.Svc.Login(r.Context(), in.Email, in.Password)
+	if err != nil {
+		return err
+	}
+	return h.loggedIn(w, token)
+}
+
+func (h *Handler) logout(w http.ResponseWriter, r *http.Request) error {
+	if c, err := r.Cookie(CookieName); err == nil {
+		if err := h.Svc.Logout(r.Context(), c.Value); err != nil {
+			return err
+		}
+	}
+	ClearSession(w, h.SecureCookie)
+	return httpx.NoContent(w)
+}
+
+func (h *Handler) requestReset(w http.ResponseWriter, r *http.Request) error {
+	var in struct{ Email string }
+	if err := httpx.Decode(w, r, &in); err != nil {
+		return err
+	}
+	if err := h.Svc.RequestReset(r.Context(), in.Email); err != nil {
+		return err
+	}
+	return httpx.NoContent(w)
+}
+
+func (h *Handler) reset(w http.ResponseWriter, r *http.Request) error {
+	var in struct{ Token, Password string }
+	if err := httpx.Decode(w, r, &in); err != nil {
+		return err
+	}
+	if err := h.Svc.ResetPassword(r.Context(), in.Token, in.Password); err != nil {
+		return err
+	}
+	return httpx.NoContent(w)
+}
+
+// limitPerIP is a token bucket per client IP (set by chi's RealIP upstream).
+// shortcut: in-memory and per-process; move to Redis/Postgres if the API runs as several replicas.
+func limitPerIP(every rate.Limit, burst int) func(http.Handler) http.Handler {
+	var mu sync.Mutex
+	buckets := map[string]*rate.Limiter{}
+	go func() {
+		for range time.Tick(10 * time.Minute) {
+			mu.Lock()
+			clear(buckets)
+			mu.Unlock()
+		}
+	}()
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			l, ok := buckets[r.RemoteAddr]
+			if !ok {
+				l = rate.NewLimiter(every, burst)
+				buckets[r.RemoteAddr] = l
+			}
+			mu.Unlock()
+			if !l.Allow() {
+				httpx.JSON(w, http.StatusTooManyRequests, map[string]string{"error": "rate_limited"})
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}

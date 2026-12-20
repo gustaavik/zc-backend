@@ -1,0 +1,47 @@
+// Package oauth signs people in with Google or Apple and verifies identity with MitID.
+// All three are OpenID Connect; MitID goes through an EU broker (Idura/Criipto, Signicat).
+package oauth
+
+import (
+	"context"
+	"time"
+)
+
+// Claims is the identity a provider vouches for.
+type Claims struct {
+	Subject, Email, Name string
+	EmailVerified        bool
+}
+
+// State is what we remember between sending the user to the provider and their return.
+type State struct {
+	State, Provider, Verifier, Nonce, Next string
+	LinkUser                               *string // set when a logged-in user links or verifies
+	ExpiresAt                              time.Time
+}
+
+type Provider interface {
+	// AuthURL is where to send the user, with PKCE (S256 of verifier) and the nonce.
+	AuthURL(state, verifier, nonce string) string
+	// Exchange trades the code for verified claims; it checks the ID token and the nonce.
+	Exchange(ctx context.Context, code, verifier, nonce string) (Claims, error)
+}
+
+type Repository interface {
+	SaveState(ctx context.Context, s State) error
+	// TakeState removes and returns an unexpired state; core.ErrNotFound otherwise.
+	TakeState(ctx context.Context, state, provider string) (State, error)
+	IdentityUser(ctx context.Context, provider, subject string) (string, error)
+	AddIdentity(ctx context.Context, provider, subject, user string) error
+	// ClaimIdentity links the identity to user unless it is linked already, and returns its owner.
+	ClaimIdentity(ctx context.Context, provider, subject, user string) (owner string, err error)
+	MarkVerified(ctx context.Context, user string) error
+	UserByEmail(ctx context.Context, email string) (string, error)
+	// CreateUser returns ok false when the handle is taken.
+	CreateUser(ctx context.Context, email, handle, name string) (id string, ok bool, err error)
+}
+
+// Sessions starts a logged-in session (the auth feature).
+type Sessions interface {
+	NewSession(ctx context.Context, userID string) (string, error)
+}

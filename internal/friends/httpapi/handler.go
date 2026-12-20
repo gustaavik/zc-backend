@@ -1,0 +1,51 @@
+// Package httpapi serves friendships over HTTP.
+package httpapi
+
+import (
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+
+	"zencial/internal/friends"
+	"zencial/internal/platform/httpx"
+)
+
+type Handler struct{ Svc *friends.Service }
+
+func (h *Handler) Routes(r chi.Router) {
+	r.Get("/users/{id}/friends", httpx.Handler(h.list).ServeHTTP)
+	r.Get("/friends/requests", httpx.Handler(h.requests).ServeHTTP)
+	r.Post("/friends/{id}", httpx.Handler(h.add).ServeHTTP)
+	r.Delete("/friends/{id}", httpx.Handler(h.remove).ServeHTTP)
+}
+
+func (h *Handler) list(w http.ResponseWriter, r *http.Request) error {
+	us, err := h.Svc.Friends(r.Context(), chi.URLParam(r, "id"))
+	if err != nil {
+		return err
+	}
+	return httpx.OK(w, httpx.Users(us))
+}
+
+func (h *Handler) requests(w http.ResponseWriter, r *http.Request) error {
+	q, err := h.Svc.Requests(r.Context(), httpx.Me(r))
+	if err != nil {
+		return err
+	}
+	return httpx.OK(w, map[string][]httpx.User{"incoming": httpx.Users(q.Incoming), "outgoing": httpx.Users(q.Outgoing)})
+}
+
+func (h *Handler) add(w http.ResponseWriter, r *http.Request) error {
+	rel, err := h.Svc.Add(r.Context(), httpx.Me(r), chi.URLParam(r, "id"))
+	if err != nil {
+		return err
+	}
+	return httpx.OK(w, map[string]string{"friendship": rel})
+}
+
+func (h *Handler) remove(w http.ResponseWriter, r *http.Request) error {
+	if err := h.Svc.Remove(r.Context(), httpx.Me(r), chi.URLParam(r, "id")); err != nil {
+		return err
+	}
+	return httpx.NoContent(w)
+}

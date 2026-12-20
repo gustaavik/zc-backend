@@ -1,0 +1,189 @@
+package oauth
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"log/slog"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"zencial/internal/core"
+)
+
+const mitid = "mitid"
+
+type Service struct {
+	Repo      Repository
+	Sessions  Sessions
+	Providers map[string]Provider // only the configured ones
+}
+
+func (s *Service) Names() []string {
+	names := []string{}
+	for n := range s.Providers {
+		names = append(names, n)
+	}
+	slices.Sort(names)
+	return names
+}
+
+func (s *Service) Has(name string) bool { return s.Providers[name] != nil }
+
+func random(n int) string {
+	b := make([]byte, n)
+	rand.Read(b)
+	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+// safeNext only allows local paths, so the flow can't be used as an open redirect.
+func safeNext(n string) string {
+	if !strings.HasPrefix(n, "/") || strings.HasPrefix(n, "//") || strings.HasPrefix(n, "/\\") {
+		return "/"
+	}
+	return n
+}
+
+// Start returns the provider URL to send the user to. me is "" for a login.
+func (s *Service) Start(ctx context.Context, name, me, next string) (string, error) {
+	p := s.Providers[name]
+	if p == nil {
+		return "", core.ErrNotFound
+	}
+	if name == mitid && me == "" {
+		return "", core.ErrUnauthorized // MitID only verifies an existing account
+	}
+	st := State{State: random(24), Provider: name, Verifier: random(32), Nonce: random(24), Next: safeNext(next),
+		ExpiresAt: time.Now().Add(10 * time.Minute)}
+	if me != "" {
+		st.LinkUser = &me
+	}
+	if err := s.Repo.SaveState(ctx, st); err != nil {
+		return "", err
+	}
+	return p.AuthURL(st.State, st.Verifier, st.Nonce), nil
+}
+
+type Callback struct{ State, Code, Error string }
+
+// Result says where to send the user. Session is set when they were logged in.
+type Result struct {
+	Next    string
+	Linking bool // a logged-in user linking or verifying: failures go back to settings
+	Session string
+}
+
+func (s *Service) Callback(ctx context.Context, name string, in Callback) (Result, error) {
+	p := s.Providers[name]
+	if p == nil {
+		return Result{}, core.ErrNotFound
+	}
+	st, err := s.Repo.TakeState(ctx, in.State, name)
+	if errors.Is(err, core.ErrNotFound) {
+		return Result{}, core.Invalid("oauth_expired")
+	}
+	if err != nil {
+		return Result{}, err
+	}
+	res := Result{Next: st.Next, Linking: st.LinkUser != nil}
+	if in.Error != "" {
+		return res, core.Invalid("oauth_cancelled")
+	}
+	c, err := p.Exchange(ctx, in.Code, st.Verifier, st.Nonce)
+	if err != nil || c.Subject == "" {
+		slog.Warn("oauth exchange failed", "provider", name, "err", err)
+		return res, core.Invalid("oauth_failed")
+	}
+	if name == mitid {
+		return res, s.verify(ctx, c, st.LinkUser)
+	}
+	userID, err := s.findOrCreate(ctx, name, c, st.LinkUser)
+	if err != nil {
+		return res, err
+	}
+	if st.LinkUser == nil {
+		res.Session, err = s.Sessions.NewSession(ctx, userID)
+	}
+	return res, err
+}
+
+// verify marks the account as a verified person. One person, one verified account.
+func (s *Service) verify(ctx context.Context, c Claims, user *string) error {
+	if user == nil {
+		return core.Invalid("oauth_failed")
+	}
+	owner, err := s.Repo.ClaimIdentity(ctx, mitid, c.Subject, *user)
+	if err != nil {
+		return err
+	}
+	if owner != *user {
+		return core.Conflict("mitid_in_use")
+	}
+	return s.Repo.MarkVerified(ctx, *user)
+}
+
+// findOrCreate maps a provider identity to a user: existing link, explicit link,
+// same verified email, or a new account.
+func (s *Service) findOrCreate(ctx context.Context, provider string, c Claims, link *string) (string, error) {
+	id, err := s.Repo.IdentityUser(ctx, provider, c.Subject)
+	if err == nil {
+		if link != nil && *link != id {
+			return "", core.Conflict("oauth_in_use")
+		}
+		return id, nil
+	}
+	if !errors.Is(err, core.ErrNotFound) {
+		return "", err
+	}
+	switch {
+	case link != nil:
+		id = *link
+	case c.Email != "" && c.EmailVerified:
+		id, err = s.Repo.UserByEmail(ctx, c.Email)
+		if errors.Is(err, core.ErrNotFound) {
+			id, err = s.createUser(ctx, c)
+		}
+		if err != nil {
+			return "", err
+		}
+	default:
+		return "", core.Invalid("oauth_no_email")
+	}
+	return id, s.Repo.AddIdentity(ctx, provider, c.Subject, id)
+}
+
+var notHandle = regexp.MustCompile(`[^A-Za-z0-9_]`)
+
+// createUser picks a handle from the email's local part, adding a number if it's taken.
+func (s *Service) createUser(ctx context.Context, c Claims) (string, error) {
+	local, _, _ := strings.Cut(c.Email, "@")
+	base := notHandle.ReplaceAllString(local, "")
+	if len(base) < 3 {
+		base += "user"
+	}
+	if len(base) > 24 {
+		base = base[:24]
+	}
+	name := strings.TrimSpace(c.Name)
+	if name == "" {
+		name = local
+	}
+	if r := []rune(name); len(r) > 80 {
+		name = string(r[:80])
+	}
+	for i := range 5 {
+		handle := base
+		if i > 0 {
+			handle = fmt.Sprintf("%s_%d", base, time.Now().UnixNano()%10000)
+		}
+		id, ok, err := s.Repo.CreateUser(ctx, c.Email, handle, name)
+		if err != nil || ok {
+			return id, err
+		}
+	}
+	return "", errors.New("could not pick a free handle")
+}

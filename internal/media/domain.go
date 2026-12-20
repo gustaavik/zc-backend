@@ -1,0 +1,63 @@
+// Package media takes uploads, normalises them and serves them back.
+package media
+
+import (
+	"context"
+	"errors"
+	"io"
+)
+
+const (
+	MaxImageBytes = 20 << 20
+	MaxVideoBytes = 500 << 20
+	maxVideoSecs  = 600
+)
+
+type Media struct {
+	ID, OwnerID, Kind, Status, Mime, Key, OutKey, PosterKey string
+	Width, Height                                           int
+	Size                                                    int64
+}
+
+// Object is a (possibly ranged) read of a stored blob.
+type Object struct {
+	Body         io.ReadCloser
+	ContentType  string
+	Length       int64
+	ContentRange string // set for ranged reads
+}
+
+// ErrBadRange is a byte range outside the blob.
+var ErrBadRange = errors.New("range not satisfiable")
+
+type Repository interface {
+	Create(ctx context.Context, m Media) (string, error)
+	Get(ctx context.Context, id string) (Media, error)
+	// ClaimVideo takes one queued video; core.ErrNotFound when the queue is empty.
+	ClaimVideo(ctx context.Context) (Media, error)
+	MarkReady(ctx context.Context, id, outKey, posterKey string, w, h int) error
+	// MarkFailed gives up after the third attempt; earlier failures are retried.
+	MarkFailed(ctx context.Context, id string) error
+}
+
+// Blobs is object storage.
+type Blobs interface {
+	Put(ctx context.Context, key, contentType string, body io.ReadSeeker, size int64) error
+	Get(ctx context.Context, key, rng string) (*Object, error)
+	Delete(ctx context.Context, keys ...string) error
+}
+
+type Probe struct {
+	Width, Height int
+	Duration      float64
+}
+
+// Transcoder inspects and converts files on local disk.
+type Transcoder interface {
+	// Probe fails for anything it can't read as video (images count as one frame), which is the real type check.
+	Probe(ctx context.Context, path string) (Probe, error)
+	// ToWebP resizes to at most 2048px and strips all metadata (EXIF GPS etc.).
+	ToWebP(ctx context.Context, in, out string, animated bool) error
+	ToMP4(ctx context.Context, in, out string) error
+	Poster(ctx context.Context, in, out string) error
+}

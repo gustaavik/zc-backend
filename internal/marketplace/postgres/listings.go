@@ -1,0 +1,123 @@
+// Package postgres implements the marketplace repositories.
+package postgres
+
+import (
+	"context"
+
+	"zencial/internal/marketplace"
+	"zencial/internal/platform/pg"
+)
+
+type Listings struct{ DB pg.DB }
+
+var _ marketplace.ListingRepository = Listings{}
+
+var selectListing = `select l.id, l.title, l.description, l.price_minor, l.currency, l.category, l.condition, l.location, l.status,
+	l.created_at, ` + pg.UserCols("u") + `, u.stripe_payouts_enabled
+	from listings l join users u on u.id = l.seller_id`
+
+func (r Listings) list(ctx context.Context, sql string, args ...any) ([]marketplace.Listing, error) {
+	ls, err := pg.List(ctx, r.DB, func(row pg.Row) (l marketplace.Listing, err error) {
+		dest := []any{&l.ID, &l.Title, &l.Description, &l.PriceMinor, &l.Currency, &l.Category, &l.Condition, &l.Location, &l.Status, &l.CreatedAt}
+		return l, row.Scan(append(append(dest, pg.UserDest(&l.Seller)...), &l.SellerPayouts)...)
+	}, sql, args...)
+	if err != nil || len(ls) == 0 {
+		return ls, err
+	}
+	ids := make([]string, len(ls))
+	for i, l := range ls {
+		ids[i] = l.ID
+	}
+	media, err := pg.Media(ctx, r.DB, "listing_media", "listing_id", ids)
+	for i := range ls {
+		ls[i].Media = media[ls[i].ID]
+	}
+	return ls, err
+}
+
+const tsq = `(websearch_to_tsquery('danish', $3) || websearch_to_tsquery('english', $3))`
+
+func (r Listings) List(ctx context.Context, q marketplace.ListingQuery) ([]marketplace.Listing, error) {
+	return r.list(ctx, selectListing+` where ($1::uuid is null or l.id < $1)
+		and ($3 = '' or l.search @@ `+tsq+` or l.title ilike '%' || $3 || '%')
+		and ($4 = '' or l.category = $4)
+		and (case when $5 = '' then l.status <> 'sold' else l.seller_id = nullif($5, '')::uuid end)
+		and l.price_minor between $6 and $7
+		order by l.id desc limit $2`, q.Before, q.Limit, q.Q, q.Category, q.Seller, q.Min, q.Max)
+}
+
+func (r Listings) Search(ctx context.Context, q string, limit int) ([]marketplace.Listing, error) {
+	return r.list(ctx, selectListing+` where l.status <> 'sold' and (l.search @@ (websearch_to_tsquery('danish', $1) || websearch_to_tsquery('english', $1))
+		or l.title ilike '%' || replace(replace(replace($1, '\', '\\'), '%', '\%'), '_', '\_') || '%') order by l.id desc limit $2`, q, limit)
+}
+
+func (r Listings) Get(ctx context.Context, id string) (marketplace.Listing, error) {
+	ls, err := r.list(ctx, selectListing+` where l.id = $1`, id)
+	if err != nil || len(ls) == 0 {
+		return marketplace.Listing{}, firstErr(err)
+	}
+	return ls[0], nil
+}
+
+func (r Listings) OwnsImages(ctx context.Context, user string, ids []string) (ok bool, err error) {
+	err = r.DB.QueryRow(ctx, `select count(distinct id) = cardinality($2::uuid[]) from media
+		where id = any($2::uuid[]) and owner_id = $1 and kind = 'image'`, user, ids).Scan(&ok)
+	return
+}
+
+// setMedia replaces a listing's images, in order.
+func setMedia(ctx context.Context, tx pg.DB, listingID string, ids []string) error {
+	if _, err := tx.Exec(ctx, `delete from listing_media where listing_id = $1`, listingID); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `insert into listing_media (listing_id, media_id, position)
+		select $1, t.m, t.o from unnest($2::uuid[]) with ordinality as t(m, o)`, listingID, ids)
+	return err
+}
+
+func (r Listings) Create(ctx context.Context, seller string, f marketplace.ListingFields) (id string, err error) {
+	err = r.DB.Tx(ctx, func(tx pg.DB) error {
+		if err := tx.QueryRow(ctx, `insert into listings (seller_id, title, description, price_minor, currency, category, condition, location)
+			values ($1, $2, coalesce($3, ''), $4, coalesce($5, 'DKK'), coalesce($6, 'other'), coalesce($7, 'used'), coalesce($8, ''))
+			returning id`, seller, f.Title, f.Description, f.PriceMinor, f.Currency, f.Category, f.Condition, f.Location).Scan(&id); err != nil {
+			return err
+		}
+		return setMedia(ctx, tx, id, f.MediaIDs)
+	})
+	return
+}
+
+func (r Listings) Update(ctx context.Context, id string, f marketplace.ListingFields) error {
+	return r.DB.Tx(ctx, func(tx pg.DB) error {
+		if _, err := tx.Exec(ctx, `update listings set title = coalesce($2, title), description = coalesce($3, description),
+			price_minor = coalesce($4, price_minor), currency = coalesce($5, currency), category = coalesce($6, category),
+			condition = coalesce($7, condition), location = coalesce($8, location), status = coalesce($9, status)
+			where id = $1`, id, f.Title, f.Description, f.PriceMinor, f.Currency, f.Category, f.Condition, f.Location, f.Status); err != nil {
+			return err
+		}
+		if f.MediaIDs != nil {
+			return setMedia(ctx, tx, id, f.MediaIDs)
+		}
+		return nil
+	})
+}
+
+func (r Listings) SellerID(ctx context.Context, id string) (seller string, err error) {
+	err = r.DB.QueryRow(ctx, `select seller_id from listings where id = $1`, id).Scan(&seller)
+	return
+}
+
+func (r Listings) HasOpenOrder(ctx context.Context, id string) (open bool, err error) {
+	err = r.DB.QueryRow(ctx, `select exists (select 1 from orders where listing_id = $1 and status in ('pending', 'paid', 'shipped'))`, id).Scan(&open)
+	return
+}
+
+func (r Listings) IsAdmin(ctx context.Context, user string) (ok bool, err error) {
+	err = r.DB.QueryRow(ctx, `select is_admin from users where id = $1`, user).Scan(&ok)
+	return
+}
+
+func (r Listings) Delete(ctx context.Context, id string) error {
+	_, err := r.DB.Exec(ctx, `delete from listings where id = $1`, id)
+	return err
+}

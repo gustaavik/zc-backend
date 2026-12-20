@@ -1,0 +1,66 @@
+// Package postgres implements oauth.Repository.
+package postgres
+
+import (
+	"context"
+	"errors"
+
+	"zencial/internal/core"
+	"zencial/internal/oauth"
+	"zencial/internal/platform/pg"
+)
+
+type Repo struct{ DB pg.DB }
+
+var _ oauth.Repository = Repo{}
+
+func (r Repo) SaveState(ctx context.Context, s oauth.State) error {
+	_, err := r.DB.Exec(ctx, `insert into oauth_states (state, provider, verifier, nonce, link_user, next, expires_at)
+		values ($1, $2, $3, $4, $5, $6, $7)`, s.State, s.Provider, s.Verifier, s.Nonce, s.LinkUser, s.Next, s.ExpiresAt)
+	return err
+}
+
+func (r Repo) TakeState(ctx context.Context, state, provider string) (s oauth.State, err error) {
+	err = r.DB.QueryRow(ctx, `delete from oauth_states where state = $1 and provider = $2 and expires_at > now()
+		returning state, provider, verifier, nonce, link_user, next, expires_at`, state, provider).
+		Scan(&s.State, &s.Provider, &s.Verifier, &s.Nonce, &s.LinkUser, &s.Next, &s.ExpiresAt)
+	return
+}
+
+func (r Repo) IdentityUser(ctx context.Context, provider, subject string) (id string, err error) {
+	err = r.DB.QueryRow(ctx, `select user_id from oauth_identities where provider = $1 and subject = $2`, provider, subject).Scan(&id)
+	return
+}
+
+func (r Repo) AddIdentity(ctx context.Context, provider, subject, user string) error {
+	_, err := r.DB.Exec(ctx, `insert into oauth_identities (provider, subject, user_id) values ($1, $2, $3)`, provider, subject, user)
+	return err
+}
+
+func (r Repo) ClaimIdentity(ctx context.Context, provider, subject, user string) (owner string, err error) {
+	if _, err = r.DB.Exec(ctx, `insert into oauth_identities (provider, subject, user_id) values ($1, $2, $3)
+		on conflict (provider, subject) do nothing`, provider, subject, user); err != nil {
+		return
+	}
+	return r.IdentityUser(ctx, provider, subject)
+}
+
+func (r Repo) MarkVerified(ctx context.Context, user string) error {
+	_, err := r.DB.Exec(ctx, `update users set verified_at = coalesce(verified_at, now()) where id = $1`, user)
+	return err
+}
+
+func (r Repo) UserByEmail(ctx context.Context, email string) (id string, err error) {
+	err = r.DB.QueryRow(ctx, `select id from users where email = $1`, email).Scan(&id)
+	return
+}
+
+func (r Repo) CreateUser(ctx context.Context, email, handle, name string) (string, bool, error) {
+	var id string
+	err := r.DB.QueryRow(ctx, `insert into users (email, handle, display_name) values ($1, $2, $3)
+		on conflict (handle) do nothing returning id`, email, handle, name).Scan(&id)
+	if errors.Is(err, core.ErrNotFound) {
+		return "", false, nil
+	}
+	return id, err == nil, err
+}

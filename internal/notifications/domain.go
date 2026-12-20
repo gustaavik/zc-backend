@@ -1,0 +1,33 @@
+// Package notifications stores activity notifications and delivers them live or by push.
+package notifications
+
+import (
+	"context"
+	"time"
+
+	"zencial/internal/core"
+)
+
+type Notification struct {
+	ID, Kind, SubjectType, SubjectID string
+	CreatedAt                        time.Time
+	Read                             bool
+	Actor                            *core.UserRef // nil for system notifications
+}
+
+type Repository interface {
+	// Insert stores the notification and returns the actor's name and profile path for the push text.
+	Insert(ctx context.Context, userID, actorID, kind, subjectType, subjectID string) (actorName, actorURL string, err error)
+	List(ctx context.Context, userID string, p core.Page) ([]Notification, error)
+	MarkAllRead(ctx context.Context, userID string) error
+}
+
+// Live tells a user's open tabs that something new arrived.
+type Live interface {
+	Notification(userID, kind string)
+}
+
+// Pusher delivers an offline notification (Web Push).
+type Pusher interface {
+	Push(ctx context.Context, userID, kind, actorName, url string)
+}

@@ -1,0 +1,66 @@
+package push
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+
+	"zencial/internal/core"
+)
+
+type Service struct {
+	Repo      Repository
+	Presence  Presence
+	Sender    Sender
+	PublicKey string // VAPID key browsers subscribe with
+}
+
+func (s *Service) Subscribe(ctx context.Context, user string, sub Subscription) error {
+	if sub.Endpoint == "" || sub.P256dh == "" || sub.Auth == "" || len(sub.Endpoint) > 2000 {
+		return core.Invalid("invalid")
+	}
+	return s.Repo.Save(ctx, user, sub)
+}
+
+func (s *Service) Unsubscribe(ctx context.Context, user, endpoint string) error {
+	return s.Repo.Delete(ctx, user, endpoint)
+}
+
+var texts = map[string]map[string]string{
+	"da": {"comment": "%s kommenterede dit opslag", "reply": "%s svarede på din kommentar", "reaction": "%s reagerede på dit opslag",
+		"share": "%s delte dit opslag", "friend_request": "%s vil gerne være venner", "friend_accept": "%s accepterede din venneanmodning",
+		"message": "Ny besked fra %s", "order": "Nyt i en handel med %s"},
+	"en": {"comment": "%s commented on your post", "reply": "%s replied to your comment", "reaction": "%s reacted to your post",
+		"share": "%s shared your post", "friend_request": "%s sent you a friend request", "friend_accept": "%s accepted your friend request",
+		"message": "New message from %s", "order": "Update on a sale with %s"},
+}
+
+// Push sends to every device of an offline user, in their language. Expired subscriptions are removed.
+func (s *Service) Push(ctx context.Context, userID, kind, actorName, url string) {
+	if s.Presence != nil && s.Presence.Online(userID) {
+		return
+	}
+	locale, err := s.Repo.Locale(ctx, userID)
+	if err != nil {
+		return
+	}
+	format, ok := texts[locale][kind]
+	if !ok {
+		return
+	}
+	n := Notification{Title: "Zencial", Body: fmt.Sprintf(format, actorName), URL: url}
+	subs, err := s.Repo.ForUser(ctx, userID)
+	if err != nil {
+		return
+	}
+	for _, sub := range subs {
+		gone, err := s.Sender.Send(ctx, sub, n)
+		if err != nil {
+			slog.Warn("push failed", "err", err)
+			continue
+		}
+		if gone {
+			s.Repo.Forget(ctx, sub.Endpoint)
+		}
+	}
+}

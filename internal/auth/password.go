@@ -1,3 +1,4 @@
+// Password hashing is a domain service: argon2id with parameters stored in the hash.
 package auth
 
 import (

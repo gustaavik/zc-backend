@@ -1,0 +1,96 @@
+// Package posts covers posts, comments, reactions, shares and the feed.
+// This file holds the entities and the ports the use cases need; adapters live in postgres/ and httpapi/.
+package posts
+
+import (
+	"context"
+	"time"
+
+	"zencial/internal/core"
+)
+
+type Post struct {
+	ID, Body             string
+	CreatedAt            time.Time
+	EditedAt             *time.Time
+	TargetType, TargetID string
+	Author               core.UserRef
+	Community            *CommunityRef // set for community posts
+	Event                *EventRef     // set for event posts
+	Wall                 *core.UserRef // set for profile posts: whose profile
+	Media                []core.MediaRef
+	Reactions            map[string]int
+	MyReaction           *string
+	CommentCount, Shares int
+	Shareable            bool // false inside private communities
+	Shared               *SharedPost
+}
+
+type CommunityRef struct{ Slug, Name string }
+type EventRef struct{ ID, Title string }
+
+// SharedPost is the original a share points at.
+type SharedPost struct {
+	ID, Body  string
+	CreatedAt time.Time
+	Author    core.UserRef
+	Media     []core.MediaRef
+}
+
+type Comment struct {
+	ID, PostID string
+	ParentID   *string
+	Body       string
+	CreatedAt  time.Time
+	Author     core.UserRef
+	Reactions  map[string]int
+	MyReaction *string
+}
+
+type NewPost struct {
+	AuthorID, TargetType, TargetID, Body string
+	MediaIDs                             []string
+	SharedPostID                         *string
+}
+
+// Meta is what the rules need to know about an existing post.
+type Meta struct {
+	AuthorID, TargetType, TargetID string
+	SharedPostID                   *string
+	Visible, InPrivateCommunity    bool
+}
+
+type CommentMeta struct {
+	PostID, AuthorID string
+	ParentID         *string
+}
+
+type FeedQuery struct {
+	Top    bool // ranked by engagement and age instead of newest first
+	Offset int  // paging for Top, which can't use keyset paging
+	core.Page
+}
+
+type Repository interface {
+	Feed(ctx context.Context, viewer string, q FeedQuery) ([]Post, error)
+	ByTarget(ctx context.Context, viewer, ttype, tid string, p core.Page) ([]Post, error)
+	Search(ctx context.Context, viewer, q string, limit int) ([]Post, error)
+	Get(ctx context.Context, viewer, id string) (Post, error)
+	Meta(ctx context.Context, viewer, id string) (Meta, error)
+	CanPostTo(ctx context.Context, author, ttype, tid string) (bool, error)
+	CanModerate(ctx context.Context, user, ttype, tid string) (bool, error)
+	OwnsMedia(ctx context.Context, user string, ids []string) (bool, error)
+	Create(ctx context.Context, p NewPost) (string, error)
+	UpdateBody(ctx context.Context, id, body string) error
+	Delete(ctx context.Context, id string) error
+
+	Comments(ctx context.Context, viewer, postID string, after *string, limit int) ([]Comment, error)
+	Comment(ctx context.Context, viewer, id string) (Comment, error)
+	CreateComment(ctx context.Context, postID, author string, parentID *string, body string) (string, error)
+	CommentMeta(ctx context.Context, id string) (CommentMeta, error)
+	DeleteComment(ctx context.Context, id string) error
+
+	SubjectOwner(ctx context.Context, stype, id string) (owner, postID string, err error)
+	React(ctx context.Context, user, stype, id, kind string) error
+	Unreact(ctx context.Context, user, stype, id string) error
+}

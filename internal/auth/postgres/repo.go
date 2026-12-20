@@ -1,0 +1,56 @@
+// Package postgres implements auth.Repository.
+package postgres
+
+import (
+	"context"
+	"time"
+
+	"zencial/internal/auth"
+	"zencial/internal/platform/pg"
+)
+
+type Repo struct{ DB pg.DB }
+
+var _ auth.Repository = Repo{}
+
+func (r Repo) CreateUser(ctx context.Context, email, hash, handle, name, locale string) (id string, err error) {
+	err = r.DB.QueryRow(ctx, `insert into users (email, password_hash, handle, display_name, locale)
+		values ($1, $2, $3, $4, $5) returning id`, email, hash, handle, name, locale).Scan(&id)
+	return
+}
+
+func (r Repo) UserByEmail(ctx context.Context, email string) (id, hash string, err error) {
+	err = r.DB.QueryRow(ctx, `select id, coalesce(password_hash, '') from users where email = $1`, email).Scan(&id, &hash)
+	return
+}
+
+func (r Repo) CreateSession(ctx context.Context, h []byte, userID string, exp time.Time) error {
+	_, err := r.DB.Exec(ctx, `insert into sessions (token_hash, user_id, expires_at) values ($1, $2, $3)`, h, userID, exp)
+	return err
+}
+
+func (r Repo) SessionUser(ctx context.Context, h []byte) (id string, err error) {
+	err = r.DB.QueryRow(ctx, `select user_id from sessions where token_hash = $1 and expires_at > now()`, h).Scan(&id)
+	return
+}
+
+func (r Repo) DeleteSession(ctx context.Context, h []byte) error {
+	_, err := r.DB.Exec(ctx, `delete from sessions where token_hash = $1`, h)
+	return err
+}
+
+func (r Repo) CreateReset(ctx context.Context, h []byte, userID string, exp time.Time) error {
+	_, err := r.DB.Exec(ctx, `insert into password_resets (token_hash, user_id, expires_at) values ($1, $2, $3)`, h, userID, exp)
+	return err
+}
+
+func (r Repo) ConsumeReset(ctx context.Context, h []byte) (id string, err error) {
+	err = r.DB.QueryRow(ctx, `delete from password_resets where token_hash = $1 and expires_at > now() returning user_id`, h).Scan(&id)
+	return
+}
+
+func (r Repo) SetPassword(ctx context.Context, userID, hash string) error {
+	_, err := r.DB.Exec(ctx, `with u as (update users set password_hash = $2 where id = $1)
+		delete from sessions where user_id = $1`, userID, hash)
+	return err
+}

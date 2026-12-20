@@ -1,0 +1,174 @@
+// Package marketplace handles listings and, with Stripe Connect, orders between buyer and seller.
+package marketplace
+
+import (
+	"context"
+	"slices"
+	"time"
+
+	"zencial/internal/core"
+)
+
+var Categories = []string{"electronics", "home", "clothing", "vehicles", "sports", "kids", "hobby", "books", "garden", "other"}
+
+type Listing struct {
+	ID, Title, Description                  string
+	PriceMinor                              int64 // øre / cent
+	Currency, Category, Condition, Location string
+	Status                                  string // active, reserved, sold
+	CreatedAt                               time.Time
+	Seller                                  core.UserRef
+	SellerPayouts                           bool // the seller can be paid through Stripe
+	Media                                   []core.MediaRef
+}
+
+// Buyable is true when the listing can be paid for in the app rather than arranged by message.
+func (l Listing) Buyable() bool { return l.Status == "active" && l.SellerPayouts && l.PriceMinor > 0 }
+
+// ListingFields is a new listing or a partial edit; nil fields stay. MediaIDs replaces the images when not nil.
+type ListingFields struct {
+	Title, Description                              *string
+	PriceMinor                                      *int64
+	Currency, Category, Condition, Location, Status *string
+	MediaIDs                                        []string
+}
+
+// ListingQuery filters listings. Sold items only show when filtering by Seller.
+type ListingQuery struct {
+	Q, Category, Seller string
+	Min, Max            int64 // minor units; Max 0 means no limit
+	core.Page
+}
+
+type Order struct {
+	ID, Status                     string // pending, paid, shipped, completed, cancelled, refunded
+	AmountMinor, FeeMinor          int64
+	Currency                       string
+	CreatedAt                      time.Time
+	PaidAt, ShippedAt, CompletedAt *time.Time
+	ListingID                      *string // nil once the listing is deleted; Title is a snapshot
+	Title                          string
+	ListingMedia                   []core.MediaRef
+	Buyer, Seller                  *core.UserRef // nil once that account is deleted
+}
+
+// AutoRelease is when the seller gets paid if the buyer doesn't confirm or complain.
+const AutoRelease = 7 * 24 * time.Hour
+
+func (o Order) AutoReleaseAt() *time.Time {
+	if o.ShippedAt == nil {
+		return nil
+	}
+	t := o.ShippedAt.Add(AutoRelease)
+	return &t
+}
+
+// RoleOf says whether user is the buyer or the seller.
+func (o Order) RoleOf(user string) string {
+	if o.Buyer != nil && o.Buyer.ID == user {
+		return "buyer"
+	}
+	return "seller"
+}
+
+// LockedOrder is an order row held for update while it changes state.
+type LockedOrder struct {
+	ID, ListingID, BuyerID, SellerID, Status, Currency, PaymentIntent, SellerAccount string
+	Amount, Fee                                                                      int64
+}
+
+type NewOrder struct {
+	ListingID, BuyerID, SellerID, Title, Currency string
+	Amount, Fee                                   int64
+}
+
+type ListingRepository interface {
+	List(ctx context.Context, q ListingQuery) ([]Listing, error)
+	Search(ctx context.Context, q string, limit int) ([]Listing, error)
+	Get(ctx context.Context, id string) (Listing, error)
+	OwnsImages(ctx context.Context, user string, ids []string) (bool, error)
+	Create(ctx context.Context, seller string, f ListingFields) (string, error)
+	Update(ctx context.Context, id string, f ListingFields) error
+	SellerID(ctx context.Context, id string) (string, error)
+	HasOpenOrder(ctx context.Context, id string) (bool, error)
+	IsAdmin(ctx context.Context, user string) (bool, error)
+	Delete(ctx context.Context, id string) error
+}
+
+type OrderRepository interface {
+	// Tx runs fn with a repository bound to one transaction.
+	Tx(ctx context.Context, fn func(OrderRepository) error) error
+
+	StripeAccount(ctx context.Context, user string) (account *string, email string, err error)
+	SetStripeAccount(ctx context.Context, user, account string) error
+	PaymentStatus(ctx context.Context, user string) (connected, payouts bool, err error)
+
+	// Create fails with a conflict while the listing has another live order.
+	Create(ctx context.Context, o NewOrder) (string, error)
+	SetCheckout(ctx context.Context, id, session string) error
+	Cancel(ctx context.Context, id string) error
+	List(ctx context.Context, user string) ([]Order, error)
+	Get(ctx context.Context, user, id string) (Order, error)
+
+	Lock(ctx context.Context, id string) (LockedOrder, error)
+	MarkShipped(ctx context.Context, id string) error
+	Complete(ctx context.Context, o LockedOrder, transferID string) error
+	Refund(ctx context.Context, o LockedOrder) error
+	ShippedBefore(ctx context.Context, t time.Time) ([]string, error)
+
+	// ClaimEvent records a payment event; false means it was handled before.
+	ClaimEvent(ctx context.Context, id string) (bool, error)
+	ForgetEvent(ctx context.Context, id string) error
+	// MarkPaid moves the session's pending order to paid and reserves the listing; ok is false if there was none.
+	MarkPaid(ctx context.Context, session, paymentIntent string) (o LockedOrder, ok bool, err error)
+	ExpireCheckout(ctx context.Context, session string) error
+	SetPayouts(ctx context.Context, account string, enabled bool) error
+	RefundedByProvider(ctx context.Context, paymentIntent string) error
+}
+
+// PaymentGateway is the payment provider (Stripe Connect).
+type PaymentGateway interface {
+	CreateAccount(ctx context.Context, userID, email string) (string, error)
+	OnboardingURL(ctx context.Context, account, refreshURL, returnURL string) (string, error)
+	Checkout(ctx context.Context, c Checkout) (sessionID, url string, err error)
+	// Transfer pays the seller; it is idempotent per order.
+	Transfer(ctx context.Context, t Transfer) (string, error)
+	Refund(ctx context.Context, orderID, paymentIntent string) error
+	// ParseEvent verifies a webhook's signature and decodes it.
+	ParseEvent(payload []byte, signature string) (PaymentEvent, error)
+}
+
+type Checkout struct {
+	OrderID, Title, Currency, SuccessURL, CancelURL string
+	Amount                                          int64
+	ExpiresAt                                       time.Time
+}
+
+type Transfer struct {
+	OrderID, PaymentIntent, Destination, Currency string
+	Amount                                        int64
+}
+
+// PaymentEvent is a provider notification. Only the fields its Type needs are set.
+type PaymentEvent struct {
+	ID   string
+	Type EventType
+	// checkout events
+	Session, PaymentIntent string
+	Paid                   bool
+	// account events
+	Account        string
+	PayoutsEnabled bool
+}
+
+type EventType int
+
+const (
+	EventOther EventType = iota
+	EventCheckoutCompleted
+	EventCheckoutExpired
+	EventAccountUpdated
+	EventRefunded
+)
+
+func validCategory(c *string) bool { return c == nil || slices.Contains(Categories, *c) }

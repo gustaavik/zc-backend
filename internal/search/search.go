@@ -1,63 +1,87 @@
 // Package search runs one query across people, posts, communities, events and listings.
+// Each feature's repository does its own searching; this use case only fans out and caps.
 package search
 
 import (
-	"net/http"
+	"context"
 	"strings"
 	"unicode/utf8"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
-	"zencial/internal/auth"
-	"zencial/internal/httpx"
-	"zencial/internal/views"
+	"zencial/internal/communities"
+	"zencial/internal/events"
+	"zencial/internal/marketplace"
+	"zencial/internal/posts"
+	"zencial/internal/users"
 )
 
-type Handler struct{ DB *pgxpool.Pool }
+type People interface {
+	Search(ctx context.Context, viewer, q string, limit int) ([]users.Match, error)
+}
+type Posts interface {
+	Search(ctx context.Context, viewer, q string, limit int) ([]posts.Post, error)
+}
+type Communities interface {
+	Search(ctx context.Context, viewer, q string, limit int) ([]communities.Community, error)
+}
+type Events interface {
+	Search(ctx context.Context, viewer, q string, limit int) ([]events.Event, error)
+}
+type Listings interface {
+	Search(ctx context.Context, q string, limit int) ([]marketplace.Listing, error)
+}
 
-const tsq = `(websearch_to_tsquery('danish', $2) || websearch_to_tsquery('english', $2))`
+type Results struct {
+	People      []users.Match
+	Posts       []posts.Post
+	Communities []communities.Community
+	Events      []events.Event
+	Listings    []marketplace.Listing
+}
 
-// ServeHTTP: GET /search?q=…[&type=people|posts|communities|events|listings]. Without type, 5 of each.
-func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	q := strings.TrimSpace(r.URL.Query().Get("q"))
+type Service struct {
+	People      People
+	Posts       Posts
+	Communities Communities
+	Events      Events
+	Listings    Listings
+}
+
+// Search returns up to 5 of each kind, or 30 of one kind when only is set
+// (people, posts, communities, events or listings).
+func (s *Service) Search(ctx context.Context, viewer, q, only string) (Results, error) {
+	var res Results
+	q = strings.TrimSpace(q)
 	if utf8.RuneCountInString(q) < 2 || len(q) > 200 {
-		httpx.JSON(w, 200, []byte(`{"people":[],"posts":[],"communities":[],"events":[],"listings":[]}`))
-		return
+		return res, nil
 	}
 	limit := 5
-	only := r.URL.Query().Get("type")
 	if only != "" {
 		limit = 30
 	}
-	part := func(name, sql string) string {
-		if only != "" && only != name {
-			return `'` + name + `', '[]'::json`
+	want := func(kind string) bool { return only == "" || only == kind }
+	var err error
+	if want("people") {
+		if res.People, err = s.People.Search(ctx, viewer, q, limit); err != nil {
+			return res, err
 		}
-		return `'` + name + `', (` + views.List(sql) + `)`
 	}
-	like := `'%' || replace(replace(replace($2, '\', '\\'), '%', '\%'), '_', '\_') || '%'`
-	sql := `select json_build_object(` +
-		part("people", `select `+views.User("u")+` from users u where (u.handle::text || ' ' || u.display_name) ilike `+like+`
-			order by similarity(u.handle::text || ' ' || u.display_name, $2) desc limit $3`) + `, ` +
-		part("posts", views.Post+` where p.deleted_at is null and p.search @@ `+tsq+` and `+views.CanSeePost+`
-			order by ts_rank(p.search, `+tsq+`) desc, p.id desc limit $3`) + `, ` +
-		part("communities", `select json_build_object('id', c.id, 'slug', c.slug, 'name', c.name, 'description', c.description,
-			'visibility', c.visibility, 'avatar_id', c.avatar_id, 'member_count',
-			(select count(*) from community_members m where m.community_id = c.id and m.status = 'active'))
-			from communities c where c.search @@ `+tsq+` or c.name ilike `+like+` order by ts_rank(c.search, `+tsq+`) desc limit $3`) + `, ` +
-		part("events", `select json_build_object('id', e.id, 'title', e.title, 'location', e.location, 'starts_at', e.starts_at,
-			'going', (select count(*) from event_rsvps x where x.event_id = e.id and x.status = 'going'))
-			from events e where e.search @@ `+tsq+` and (e.community_id is null or exists (select 1 from communities c
-				where c.id = e.community_id and (c.visibility = 'public' or exists (select 1 from community_members m
-				where m.community_id = c.id and m.user_id = $1 and m.status = 'active'))))
-			order by e.starts_at desc limit $3`) + `, ` +
-		part("listings", `select json_build_object('id', l.id, 'title', l.title, 'price_minor', l.price_minor, 'currency', l.currency,
-			'status', l.status, 'location', l.location, 'media', `+views.MediaList("listing_media", "listing_id", "l.id")+`)
-			from listings l where l.status <> 'sold' and (l.search @@ `+tsq+` or l.title ilike `+like+`) order by l.id desc limit $3`) + `)`
-	b, err := views.JSON(r.Context(), h.DB, sql, auth.UserID(r.Context()), q, limit)
-	if err != nil {
-		httpx.Fail(w, r, err)
-		return
+	if want("posts") {
+		if res.Posts, err = s.Posts.Search(ctx, viewer, q, limit); err != nil {
+			return res, err
+		}
 	}
-	httpx.JSON(w, 200, b)
+	if want("communities") {
+		if res.Communities, err = s.Communities.Search(ctx, viewer, q, limit); err != nil {
+			return res, err
+		}
+	}
+	if want("events") {
+		if res.Events, err = s.Events.Search(ctx, viewer, q, limit); err != nil {
+			return res, err
+		}
+	}
+	if want("listings") {
+		res.Listings, err = s.Listings.Search(ctx, q, limit)
+	}
+	return res, err
 }

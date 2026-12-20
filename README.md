@@ -19,12 +19,32 @@ Make someone an admin (moderation queue at `/admin`):
 
 ## Layout
 
-- `cmd/api` wiring only
-- `internal/<domain>`: `auth`, `users`, `friends`, `posts` (posts, comments, reactions, shares, feed), `communities`, `events`,
-  `marketplace` (listings + Stripe Connect payments), `messages`, `notifications`, `realtime` (WebSocket hub), `push` (Web Push),
-  `media` (uploads + ffmpeg worker), `search`, `oauth` (Google, Apple, MitID), `gdpr` (export/erase), `moderation` (reports)
-- `internal/views` SQL fragments that build the JSON every endpoint returns, so posts look the same everywhere
-- `migrations` goose SQL, embedded in the binary
+Clean architecture, one folder per feature. Dependencies point inwards only:
+
+```
+internal/<feature>/            domain.go   entities + the ports (interfaces) the feature needs
+                               usecase.go  the rules: validation, permissions, orchestration
+internal/<feature>/postgres/   repository adapter (SQL in, entities out)
+internal/<feature>/httpapi/    HTTP adapter (decode request → use case → JSON presenter)
+internal/<feature>/<tech>/     other adapters: marketplace/stripe, oauth/oidc, media/ffmpeg, media/s3, push/webpush
+internal/core/                 shared kernel: error kinds, UserRef, MediaRef, Page, Notifier
+internal/platform/             shared plumbing: httpx (errors → status, JSON, current user), pg (pool/tx wrapper that
+                               turns driver errors into core errors), mail (SMTP), realtime (WebSocket hub)
+cmd/api/main.go                composition root: builds adapters, injects them into use cases, mounts routes
+```
+
+Features: `auth`, `oauth` (Google, Apple, MitID), `users`, `friends`, `posts` (posts, comments, reactions, shares, feed),
+`communities`, `events`, `marketplace` (listings + Stripe Connect orders), `messages`, `notifications`, `push`, `media`,
+`search` (fans out to the other features' repositories), `gdpr` (export/erase), `moderation` (reports).
+
+Rules of thumb:
+- A domain/use-case package never imports pgx, chi, an SDK or an adapter. This prints nothing when that holds:
+  `go list -f '{{.ImportPath}} {{join .Imports " "}}' ./internal/... | grep -vE '/(postgres|httpapi|stripe|oidc|ffmpeg|s3|webpush) |/platform/' | grep -E 'pgx|chi|stripe-go|oidc|oauth2|aws|webpush|/postgres|/httpapi|platform'`
+- Use cases return `core` errors (`core.ErrNotFound`, `core.Invalid("code")`); `httpx.Fail` maps them to status codes, and the code is
+  an i18n key the frontend translates.
+- JSON shapes live in the `httpapi` presenters, so the database can change without breaking the frontend.
+- Live events (WebSocket) are rendered by the `httpapi` packages too (`messages/httpapi.Live`, `notifications/httpapi.Live`).
+- The GDPR export is the one place the database shapes the output on purpose: it is a dump of the user's own rows.
 
 ## Deploy (zencial.net on Coolify)
 

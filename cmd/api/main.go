@@ -15,7 +15,6 @@ import (
 	"syscall"
 	"time"
 
-	webpush "github.com/SherClockHolmes/webpush-go"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -24,27 +23,62 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
-	stripe "github.com/stripe/stripe-go/v86"
+	stripeapi "github.com/stripe/stripe-go/v86"
 
 	"zencial/internal/auth"
+	authhttp "zencial/internal/auth/httpapi"
+	authpg "zencial/internal/auth/postgres"
 	"zencial/internal/communities"
+	communityhttp "zencial/internal/communities/httpapi"
+	communitypg "zencial/internal/communities/postgres"
+	"zencial/internal/core"
 	"zencial/internal/events"
+	eventhttp "zencial/internal/events/httpapi"
+	eventpg "zencial/internal/events/postgres"
 	"zencial/internal/friends"
+	friendhttp "zencial/internal/friends/httpapi"
+	friendpg "zencial/internal/friends/postgres"
 	"zencial/internal/gdpr"
-	"zencial/internal/httpx"
-	"zencial/internal/mail"
+	gdprhttp "zencial/internal/gdpr/httpapi"
+	gdprpg "zencial/internal/gdpr/postgres"
 	"zencial/internal/marketplace"
+	markethttp "zencial/internal/marketplace/httpapi"
+	marketpg "zencial/internal/marketplace/postgres"
+	"zencial/internal/marketplace/stripe"
 	"zencial/internal/media"
+	"zencial/internal/media/ffmpeg"
+	mediahttp "zencial/internal/media/httpapi"
+	mediapg "zencial/internal/media/postgres"
+	"zencial/internal/media/s3"
 	"zencial/internal/messages"
+	messagehttp "zencial/internal/messages/httpapi"
+	messagepg "zencial/internal/messages/postgres"
 	"zencial/internal/moderation"
+	moderationhttp "zencial/internal/moderation/httpapi"
+	moderationpg "zencial/internal/moderation/postgres"
 	"zencial/internal/notifications"
+	notificationhttp "zencial/internal/notifications/httpapi"
+	notificationpg "zencial/internal/notifications/postgres"
 	"zencial/internal/oauth"
+	oauthhttp "zencial/internal/oauth/httpapi"
+	"zencial/internal/oauth/oidc"
+	oauthpg "zencial/internal/oauth/postgres"
+	"zencial/internal/platform/httpx"
+	"zencial/internal/platform/mail"
+	"zencial/internal/platform/pg"
+	"zencial/internal/platform/realtime"
 	"zencial/internal/posts"
+	posthttp "zencial/internal/posts/httpapi"
+	postpg "zencial/internal/posts/postgres"
 	"zencial/internal/push"
-	"zencial/internal/realtime"
+	pushhttp "zencial/internal/push/httpapi"
+	pushpg "zencial/internal/push/postgres"
+	"zencial/internal/push/webpush"
 	"zencial/internal/search"
-	"zencial/internal/storage"
+	searchhttp "zencial/internal/search/httpapi"
 	"zencial/internal/users"
+	userhttp "zencial/internal/users/httpapi"
+	userpg "zencial/internal/users/postgres"
 	"zencial/migrations"
 )
 
@@ -58,7 +92,7 @@ func env(k, def string) string {
 func main() {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
 	if len(os.Args) > 1 && os.Args[1] == "vapid" { // `api vapid` prints a key pair for VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY
-		priv, pub, err := webpush.GenerateVAPIDKeys()
+		pub, priv, err := webpush.GenerateKeys()
 		if err != nil {
 			panic(err)
 		}
@@ -71,20 +105,22 @@ func main() {
 	}
 }
 
+// run is the composition root: it builds every adapter, hands them to the use cases and mounts the routes.
 func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	db, err := pgxpool.New(ctx, env("DATABASE_URL", "postgres://zencial:zencial@localhost:5432/zencial"))
+	pool, err := pgxpool.New(ctx, env("DATABASE_URL", "postgres://zencial:zencial@localhost:5432/zencial"))
 	if err != nil {
 		return err
 	}
-	defer db.Close()
-	if err := migrate(db); err != nil {
+	defer pool.Close()
+	if err := migrate(pool); err != nil {
 		return err
 	}
+	db := pg.New(pool)
 
-	blobs := storage.NewS3(env("S3_ENDPOINT", "http://localhost:9000"), env("S3_REGION", "eu-central-1"),
+	blobs := s3.NewS3(env("S3_ENDPOINT", "http://localhost:9000"), env("S3_REGION", "eu-central-1"),
 		env("S3_ACCESS_KEY", "rustfsadmin"), env("S3_SECRET_KEY", "rustfsadmin"), env("S3_BUCKET", "zencial"))
 	if err := blobs.EnsureBucket(ctx); err != nil {
 		slog.Warn("bucket check failed", "err", err)
@@ -97,21 +133,18 @@ func run() error {
 	}
 	secure, _ := strconv.ParseBool(env("COOKIE_SECURE", strconv.FormatBool(base.Scheme == "https")))
 
+	// Delivery: live over WebSocket, Web Push when offline.
 	hub := &realtime.Hub{Origins: []string{base.Host}}
-	vapidPub, vapidPriv := push.Keys(os.Getenv("VAPID_PUBLIC_KEY"), os.Getenv("VAPID_PRIVATE_KEY"))
-	pusher := &push.Service{DB: db, Presence: hub, PublicKey: vapidPub, Private: vapidPriv,
-		Subscriber: env("VAPID_SUBSCRIBER", "mailto:hej@zencial.net")}
-	notifier := &notifications.Service{DB: db, Live: hub, Push: pusher}
-	authSvc := &auth.Service{
-		Store: auth.PG{DB: db}, BaseURL: baseURL,
-		Mail: mail.SMTP{Addr: env("SMTP_ADDR", "localhost:2525"), User: os.Getenv("SMTP_USER"), Pass: os.Getenv("SMTP_PASS"),
-			From: env("MAIL_FROM", "Zencial <no-reply@zencial.net>")},
-	}
-	mediaSvc := &media.Service{Store: media.PG{DB: db}, Blobs: blobs}
-	go mediaSvc.RunWorker(ctx)
+	vapidPub, vapidPriv := webpush.Keys(os.Getenv("VAPID_PUBLIC_KEY"), os.Getenv("VAPID_PRIVATE_KEY"))
+	pushSvc := &push.Service{Repo: pushpg.Repo{DB: db}, Presence: hub, PublicKey: vapidPub,
+		Sender: webpush.Sender{PublicKey: vapidPub, PrivateKey: vapidPriv, Subscriber: env("VAPID_SUBSCRIBER", "mailto:hej@zencial.net")}}
+	notifySvc := &notifications.Service{Repo: notificationpg.Repo{DB: db}, Live: notificationhttp.Live{Hub: hub}, Push: pushSvc}
+	var notify core.Notifier = notifySvc
 
-	oauthSvc := &oauth.Service{DB: db, Auth: authSvc, BaseURL: baseURL, SecureCookie: secure}
-	oauthSvc.Configure(ctx, []oauth.ProviderConfig{
+	authSvc := &auth.Service{Repo: authpg.Repo{DB: db}, BaseURL: baseURL,
+		Mail: mail.SMTP{Addr: env("SMTP_ADDR", "localhost:2525"), User: os.Getenv("SMTP_USER"), Pass: os.Getenv("SMTP_PASS"),
+			From: env("MAIL_FROM", "Zencial <no-reply@zencial.net>")}}
+	oauthSvc := &oauth.Service{Repo: oauthpg.Repo{DB: db}, Sessions: authSvc, Providers: oidc.Discover(ctx, baseURL, []oidc.Config{
 		{Name: "google", Issuer: "https://accounts.google.com", ClientID: os.Getenv("GOOGLE_CLIENT_ID"),
 			ClientSecret: os.Getenv("GOOGLE_CLIENT_SECRET"), Scopes: []string{"email", "profile"}},
 		// shortcut: APPLE_CLIENT_SECRET is a pre-signed JWT that expires after 6 months; sign it in-process if that gets annoying.
@@ -119,52 +152,61 @@ func run() error {
 			ClientSecret: os.Getenv("APPLE_CLIENT_SECRET"), Scopes: []string{"email", "name"}, FormPost: true},
 		{Name: "mitid", Issuer: os.Getenv("MITID_ISSUER"), ClientID: os.Getenv("MITID_CLIENT_ID"),
 			ClientSecret: os.Getenv("MITID_CLIENT_SECRET")},
-	})
+	})}
 
-	var payments *marketplace.Payments
+	mediaSvc := &media.Service{Repo: mediapg.Repo{DB: db}, Blobs: blobs, Codec: ffmpeg.Transcoder{}}
+	go mediaSvc.RunWorker(ctx)
+
+	userRepo, postRepo, communityRepo, eventRepo := userpg.Repo{DB: db}, postpg.Repo{DB: db}, communitypg.Repo{DB: db}, eventpg.Repo{DB: db}
+	listingRepo := marketpg.Listings{DB: db}
+	listingSvc := &marketplace.ListingService{Repo: listingRepo}
+	var paymentSvc *marketplace.PaymentService
 	if key := os.Getenv("STRIPE_SECRET_KEY"); key != "" {
 		fee, _ := strconv.ParseInt(env("PLATFORM_FEE_PERCENT", "5"), 10, 64)
-		payments = &marketplace.Payments{DB: db, Stripe: stripe.NewClient(key), WebhookSecret: os.Getenv("STRIPE_WEBHOOK_SECRET"),
-			BaseURL: baseURL, FeePercent: fee, Notify: notifier}
-		go payments.RunAutoRelease(ctx)
+		paymentSvc = &marketplace.PaymentService{Orders: marketpg.Orders{DB: db}, Listings: listingRepo, Notify: notify,
+			Gateway: stripe.Gateway{Client: stripeapi.NewClient(key), WebhookSecret: os.Getenv("STRIPE_WEBHOOK_SECRET")},
+			BaseURL: baseURL, FeePercent: fee}
+		go paymentSvc.RunAutoRelease(ctx)
 	}
+	market := &markethttp.Handler{Listings: listingSvc, Payments: paymentSvc}
 
 	r := chi.NewRouter()
 	r.Use(middleware.RealIP, middleware.Recoverer, metricsMiddleware, sameOrigin(base.Host))
 	r.Get("/health", func(w http.ResponseWriter, r *http.Request) {
-		if err := db.Ping(r.Context()); err != nil {
+		if err := pool.Ping(r.Context()); err != nil {
 			http.Error(w, "db down", http.StatusServiceUnavailable)
 			return
 		}
 		w.Write([]byte("ok"))
 	})
 	r.Route("/api", func(r chi.Router) {
-		r.Use(authSvc.Middleware)
+		r.Use(authhttp.Middleware(authSvc))
 		r.Route("/auth", func(r chi.Router) {
-			(&auth.Handler{Svc: authSvc, SecureCookie: secure}).Routes(r)
-			oauthSvc.Routes(r)
+			(&authhttp.Handler{Svc: authSvc, SecureCookie: secure}).Routes(r)
+			(&oauthhttp.Handler{Svc: oauthSvc, BaseURL: baseURL, SecureCookie: secure}).Routes(r)
 		})
-		r.Route("/media", (&media.Handler{Svc: mediaSvc}).Routes)
+		r.Route("/media", (&mediahttp.Handler{Svc: mediaSvc}).Routes)
 		r.Handle("/ws", hub)
-		if payments != nil {
-			r.Post("/payments/webhook", payments.Webhook)
+		if paymentSvc != nil {
+			r.Post("/payments/webhook", market.Webhook)
 		}
 		r.Group(func(r chi.Router) {
-			r.Use(auth.Require)
-			(&users.Handler{Store: users.PG{DB: db}}).Routes(r)
-			(&posts.Handler{Svc: &posts.Service{Store: posts.PG{DB: db}, Notify: notifier}}).Routes(r)
-			(&friends.Handler{DB: db, Notify: notifier}).Routes(r)
-			(&communities.Handler{DB: db}).Routes(r)
-			(&events.Handler{DB: db}).Routes(r)
-			(&marketplace.Handler{DB: db, Payments: payments}).Routes(r)
-			(&messages.Handler{DB: db, Live: hub, Push: pusher}).Routes(r)
-			(&gdpr.Handler{DB: db, Blobs: blobs}).Routes(r)
-			(&moderation.Handler{DB: db}).Routes(r)
-			pusher.Routes(r)
-			notifier.Routes(r)
-			r.Get("/search", (&search.Handler{DB: db}).ServeHTTP)
+			r.Use(httpx.Require)
+			(&userhttp.Handler{Svc: &users.Service{Repo: userRepo}}).Routes(r)
+			(&posthttp.Handler{Svc: &posts.Service{Repo: postRepo, Notify: notify}}).Routes(r)
+			(&friendhttp.Handler{Svc: &friends.Service{Repo: friendpg.Repo{DB: db}, Notify: notify}}).Routes(r)
+			(&communityhttp.Handler{Svc: &communities.Service{Repo: communityRepo}}).Routes(r)
+			(&eventhttp.Handler{Svc: &events.Service{Repo: eventRepo}}).Routes(r)
+			market.Routes(r)
+			(&messagehttp.Handler{Svc: &messages.Service{Repo: messagepg.Repo{DB: db}, Live: messagehttp.Live{Hub: hub}, Push: pushSvc}}).Routes(r)
+			(&gdprhttp.Handler{Svc: &gdpr.Service{Repo: gdprpg.Repo{DB: db}, Blobs: blobs}, SecureCookie: secure}).Routes(r)
+			(&moderationhttp.Handler{Svc: &moderation.Service{Repo: moderationpg.Repo{DB: db}}}).Routes(r)
+			(&pushhttp.Handler{Svc: pushSvc}).Routes(r)
+			(&notificationhttp.Handler{Svc: notifySvc}).Routes(r)
+			r.Get("/search", (&searchhttp.Handler{Svc: &search.Service{People: userRepo, Posts: postRepo,
+				Communities: communityRepo, Events: eventRepo, Listings: listingRepo}}).ServeHTTP)
 		})
-		r.NotFound(func(w http.ResponseWriter, r *http.Request) { httpx.Fail(w, r, httpx.ErrNotFound) })
+		r.NotFound(func(w http.ResponseWriter, r *http.Request) { httpx.Fail(w, r, core.ErrNotFound) })
 	})
 
 	srv := &http.Server{Addr: env("ADDR", ":8080"), Handler: r, ReadHeaderTimeout: 10 * time.Second}
@@ -202,7 +244,7 @@ func sameOrigin(host string) func(http.Handler) http.Handler {
 			// OAuth callbacks are cross-site POSTs (Apple form_post); the one-time state protects them.
 			if o := r.Header.Get("Origin"); o != "" && r.Method != http.MethodGet && r.Method != http.MethodHead && !strings.HasSuffix(r.URL.Path, "/callback") {
 				if u, err := url.Parse(o); err != nil || u.Host != host {
-					httpx.Fail(w, r, httpx.ErrForbidden)
+					httpx.Fail(w, r, core.ErrForbidden)
 					return
 				}
 			}
