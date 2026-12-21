@@ -28,9 +28,8 @@ func (r Repo) Account(ctx context.Context, id string) (a users.Account, err erro
 }
 
 // relation is the viewer's ($1) friendship with user u.
-const relation = `case when u.id = $1 then 'self'
-	when exists (select 1 from friendships f where f.status = 'accepted' and
-		((f.requester_id = $1 and f.addressee_id = u.id) or (f.requester_id = u.id and f.addressee_id = $1))) then 'friends'
+var relation = `case when u.id = $1 then 'self'
+	when ` + pg.Friends("$1", "u.id") + ` then 'friends'
 	when exists (select 1 from friendships f where f.requester_id = $1 and f.addressee_id = u.id) then 'outgoing'
 	when exists (select 1 from friendships f where f.requester_id = u.id and f.addressee_id = $1) then 'incoming'
 	else 'none' end`

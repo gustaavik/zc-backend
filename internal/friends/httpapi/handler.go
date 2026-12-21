@@ -3,8 +3,10 @@ package httpapi
 
 import (
 	"net/http"
+	"time"
 
 	"github.com/go-chi/chi/v5"
+	"golang.org/x/time/rate"
 
 	"zencial/internal/friends"
 	"zencial/internal/platform/httpx"
@@ -15,7 +17,7 @@ type Handler struct{ Svc *friends.Service }
 func (h *Handler) Routes(r chi.Router) {
 	r.Get("/users/{id}/friends", httpx.Handler(h.list).ServeHTTP)
 	r.Get("/friends/requests", httpx.Handler(h.requests).ServeHTTP)
-	r.Post("/friends/{id}", httpx.Handler(h.add).ServeHTTP)
+	r.With(httpx.Limit(rate.Every(30*time.Second), 20, httpx.Me)).Post("/friends/{id}", httpx.Handler(h.add).ServeHTTP)
 	r.Delete("/friends/{id}", httpx.Handler(h.remove).ServeHTTP)
 }
 

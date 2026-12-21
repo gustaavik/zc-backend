@@ -14,6 +14,9 @@ const (
 	// MaxBlobBytes caps encrypted attachments, which the browser decrypts in memory.
 	MaxBlobBytes = 100 << 20
 	maxVideoSecs = 600
+	// maxPixels caps one frame (50 MP). Decoding needs ~4 bytes a pixel, whatever the file size: a 2 MB
+	// plain PNG of 40000×40000 would need 6 GB and get the API's pod killed.
+	maxPixels = 50_000_000
 )
 
 type Media struct {

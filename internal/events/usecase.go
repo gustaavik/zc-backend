@@ -55,12 +55,8 @@ func (s *Service) Create(ctx context.Context, host string, f Fields) (Event, err
 
 // Update is for the host only. The event's community can't change.
 func (s *Service) Update(ctx context.Context, user, id string, f Fields) (Event, error) {
-	host, err := s.Repo.HostID(ctx, id)
-	if err != nil {
+	if err := s.mustHost(ctx, user, id); err != nil {
 		return Event{}, err
-	}
-	if host != user {
-		return Event{}, core.ErrForbidden
 	}
 	if !validVisibility(f.Visibility) {
 		return Event{}, core.Invalid("event_visibility_invalid")

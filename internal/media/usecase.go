@@ -54,6 +54,9 @@ func (s *Service) Upload(ctx context.Context, ownerID, path string, size int64) 
 	if err != nil {
 		return Media{}, core.Invalid("media_type")
 	}
+	if p.Width*p.Height > maxPixels {
+		return Media{}, core.Invalid("image_too_large")
+	}
 	if p.Duration > maxVideoSecs {
 		return Media{}, core.Invalid("video_too_long")
 	}
@@ -84,6 +87,9 @@ func (s *Service) uploadImage(ctx context.Context, ownerID, path, mime string, s
 	p, err := s.Codec.Probe(ctx, path)
 	if err != nil {
 		return Media{}, core.Invalid("media_type")
+	}
+	if p.Width*p.Height > maxPixels {
+		return Media{}, core.Invalid("image_too_large")
 	}
 	out := path + ".webp"
 	defer os.Remove(out)

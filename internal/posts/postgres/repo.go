@@ -22,9 +22,11 @@ func postCommunityOf(p string) string {
 
 // canSeeOf is true when viewer ($1) may read post p: not in a private community (or its events)
 // they are not an active member of, for profile posts allowed by the author's posts_visibility,
-// and for event posts not in an invite-only event they aren't a guest of.
+// and for event posts not in an invite-only event they aren't a guest of. Posts whose community or
+// event was deleted are hidden: they'd otherwise pass the private-community check.
 func canSeeOf(p string) string {
-	return `not exists (select 1 from communities c where c.id = ` + postCommunityOf(p) + ` and c.visibility = 'private'
+	return `(` + p + `.target_type <> 'community' or exists (select 1 from communities c0 where c0.id = ` + p + `.target_id))
+	and not exists (select 1 from communities c where c.id = ` + postCommunityOf(p) + ` and c.visibility = 'private'
 	and not exists (select 1 from community_members cm where cm.community_id = c.id and cm.user_id = $1 and cm.status = 'active'))
 	and (` + p + `.target_type <> 'profile' or exists (select 1 from users a where a.id = ` + p + `.author_id
 		and ` + pg.CanView("a.posts_visibility", "a.id", "$1") + `))

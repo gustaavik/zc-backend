@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"golang.org/x/time/rate"
 
 	"zencial/internal/moderation"
 	"zencial/internal/platform/httpx"
@@ -14,7 +15,7 @@ import (
 type Handler struct{ Svc *moderation.Service }
 
 func (h *Handler) Routes(r chi.Router) {
-	r.Post("/reports", httpx.Handler(h.report).ServeHTTP)
+	r.With(httpx.Limit(rate.Every(time.Minute), 10, httpx.Me)).Post("/reports", httpx.Handler(h.report).ServeHTTP)
 	r.Get("/admin/reports", httpx.Handler(h.queue).ServeHTTP)
 	r.Post("/admin/reports/{id}", httpx.Handler(h.resolve).ServeHTTP)
 }

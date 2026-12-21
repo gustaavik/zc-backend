@@ -61,7 +61,7 @@ type fakeGateway struct{ PaymentGateway }
 func (fakeGateway) Transfer(context.Context, Transfer) (string, error) { return "tr_1", nil }
 func (fakeGateway) Refund(context.Context, string, string) error       { return nil }
 func (fakeGateway) ParseEvent([]byte, string) (PaymentEvent, error) {
-	return PaymentEvent{ID: "evt_1", Type: EventCheckoutCompleted, Session: "cs_1", PaymentIntent: "pi_1", Paid: true}, nil
+	return PaymentEvent{ID: "evt_1", Type: EventCheckoutCompleted, OrderID: "ord_1", PaymentIntent: "pi_1", Paid: true}, nil
 }
 
 type countNotify struct{ n int }
