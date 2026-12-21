@@ -2,6 +2,9 @@ package posts
 
 import (
 	"context"
+	"log/slog"
+	"regexp"
+	"slices"
 	"strings"
 
 	"zencial/internal/core"
@@ -13,6 +16,25 @@ type Service struct {
 }
 
 const maxMedia = 10
+
+// mentionRe matches @handle; handles are [A-Za-z0-9_]{3,30} (users table check).
+var mentionRe = regexp.MustCompile(`(?:^|[^A-Za-z0-9_@])@([A-Za-z0-9_]{3,30})\b`)
+
+const maxMentions = 10
+
+// mentions returns the distinct handles tagged in body, lowercased, at most maxMentions.
+func mentions(body string) []string {
+	var hs []string
+	seen := map[string]bool{}
+	for _, m := range mentionRe.FindAllStringSubmatch(body, -1) {
+		h := strings.ToLower(m[1])
+		if !seen[h] && len(hs) < maxMentions {
+			seen[h] = true
+			hs = append(hs, h)
+		}
+	}
+	return hs
+}
 
 func (s *Service) Feed(ctx context.Context, viewer string, q FeedQuery) ([]Post, error) {
 	q.Offset = max(q.Offset, 0)
@@ -178,7 +200,32 @@ func (s *Service) AddComment(ctx context.Context, user, postID string, parentID 
 	if parentAuthor != "" && parentAuthor != user && parentAuthor != m.AuthorID {
 		s.Notify.Notify(ctx, parentAuthor, user, "reply", "post", postID)
 	}
+	s.notifyMentions(ctx, user, postID, body, m.AuthorID, parentAuthor)
 	return s.Repo.Comment(ctx, user, id)
+}
+
+// notifyMentions tells the commenter's friends tagged in body, if they can see the post
+// and weren't already notified as the post or parent comment author.
+// The comment is already saved, so a failure here is logged rather than returned.
+func (s *Service) notifyMentions(ctx context.Context, user, postID, body string, skip ...string) {
+	hs := mentions(body)
+	if len(hs) == 0 {
+		return
+	}
+	ids, err := s.Repo.FriendsByHandle(ctx, user, hs)
+	if err != nil {
+		slog.Error("mention lookup", "err", err)
+		return
+	}
+	for _, id := range ids {
+		if id == user || slices.Contains(skip, id) {
+			continue
+		}
+		if fm, err := s.Repo.Meta(ctx, id, postID); err != nil || !fm.Visible {
+			continue
+		}
+		s.Notify.Notify(ctx, id, user, "mention", "post", postID)
+	}
 }
 
 // DeleteComment is allowed for the comment's author, the post's author and moderators.

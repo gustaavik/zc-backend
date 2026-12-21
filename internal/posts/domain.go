@@ -89,6 +89,8 @@ type Repository interface {
 	CreateComment(ctx context.Context, postID, author string, parentID *string, body string) (string, error)
 	CommentMeta(ctx context.Context, id string) (CommentMeta, error)
 	DeleteComment(ctx context.Context, id string) error
+	// FriendsByHandle returns the ids of user's accepted friends among handles.
+	FriendsByHandle(ctx context.Context, user string, handles []string) ([]string, error)
 
 	SubjectOwner(ctx context.Context, stype, id string) (owner, postID string, err error)
 	React(ctx context.Context, user, stype, id, kind string) error

@@ -3,6 +3,7 @@ package posts
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"zencial/internal/core"
@@ -18,8 +19,11 @@ type fake struct {
 	notified []string
 }
 
-func (f *fake) Meta(_ context.Context, _, id string) (Meta, error) {
+func (f *fake) Meta(_ context.Context, viewer, id string) (Meta, error) {
 	m, ok := f.metas[id]
+	if viewer == "hidden" {
+		m.Visible = false
+	}
 	if !ok {
 		return m, core.ErrNotFound
 	}
@@ -34,6 +38,16 @@ func (f *fake) CommentMeta(_ context.Context, id string) (CommentMeta, error) {
 func (f *fake) CreateComment(_ context.Context, _, _ string, parent *string, _ string) (string, error) {
 	f.parent = parent
 	return "c", nil
+}
+func (f *fake) FriendsByHandle(_ context.Context, _ string, hs []string) ([]string, error) {
+	friends := map[string]string{"anna": "anna", "eve": "eve", "dan": "dan", "hidden": "hidden"} // handle = id here
+	var ids []string
+	for _, h := range hs {
+		if id, ok := friends[h]; ok {
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
 }
 func (f *fake) Comment(context.Context, string, string) (Comment, error) { return Comment{}, nil }
 func (f *fake) Notify(_ context.Context, user, _, kind, _, _ string) {
@@ -82,5 +96,19 @@ func TestRepliesStayOneLevel(t *testing.T) {
 	// post author + parent comment author both hear about it
 	if len(f.notified) != 2 {
 		t.Fatalf("notifications: %v", f.notified)
+	}
+}
+
+func TestMentions(t *testing.T) {
+	if got := mentions("hi @Eve and @eve, mail x@anna.dk @ab @dan!"); len(got) != 2 || got[0] != "eve" || got[1] != "dan" {
+		t.Fatalf("mentions: %v", got)
+	}
+	s, f := newSvc()
+	// anna is the post author (already told), dan is the commenter, zed isn't a friend, hidden can't see the post
+	if _, err := s.AddComment(context.Background(), "dan", "pub", nil, "@anna @eve @dan @zed @hidden"); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"anna:comment", "eve:mention"}; !slices.Equal(f.notified, want) {
+		t.Fatalf("notifications: got %v, want %v", f.notified, want)
 	}
 }

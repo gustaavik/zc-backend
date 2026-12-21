@@ -47,10 +47,10 @@ func (s *Service) Unsubscribe(ctx context.Context, user, endpoint string) error 
 }
 
 var texts = map[string]map[string]string{
-	"da": {"comment": "%s kommenterede dit opslag", "reply": "%s svarede på din kommentar", "reaction": "%s reagerede på dit opslag",
+	"da": {"comment": "%s kommenterede dit opslag", "reply": "%s svarede på din kommentar", "mention": "%s nævnte dig i en kommentar", "reaction": "%s reagerede på dit opslag",
 		"share": "%s delte dit opslag", "friend_request": "%s vil gerne være venner", "friend_accept": "%s accepterede din venneanmodning",
 		"message": "Ny besked fra %s", "order": "Nyt i en handel med %s"},
-	"en": {"comment": "%s commented on your post", "reply": "%s replied to your comment", "reaction": "%s reacted to your post",
+	"en": {"comment": "%s commented on your post", "reply": "%s replied to your comment", "mention": "%s mentioned you in a comment", "reaction": "%s reacted to your post",
 		"share": "%s shared your post", "friend_request": "%s sent you a friend request", "friend_accept": "%s accepted your friend request",
 		"message": "New message from %s", "order": "Update on a sale with %s"},
 }

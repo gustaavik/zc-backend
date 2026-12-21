@@ -272,6 +272,10 @@ func (r Repo) CommentMeta(ctx context.Context, id string) (m posts.CommentMeta, 
 	return
 }
 
+func (r Repo) FriendsByHandle(ctx context.Context, user string, handles []string) ([]string, error) {
+	return pg.Strings(ctx, r.DB, `select u.id from users u where u.handle = any($2::text[]::citext[]) and u.id in `+friendIDs, user, handles)
+}
+
 // DeleteComment removes the comment and its replies.
 func (r Repo) DeleteComment(ctx context.Context, id string) error {
 	_, err := r.DB.Exec(ctx, `delete from comments where id = $1`, id)
