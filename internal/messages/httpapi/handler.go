@@ -20,6 +20,8 @@ func (h *Handler) Routes(r chi.Router) {
 	r.Get("/conversations/{id}/messages", httpx.Handler(h.messages).ServeHTTP)
 	r.Post("/conversations/{id}/messages", httpx.Handler(h.send).ServeHTTP)
 	r.Post("/conversations/{id}/read", httpx.Handler(h.read).ServeHTTP)
+	r.Put("/messages/{id}/reaction", httpx.Handler(h.react).ServeHTTP)
+	r.Delete("/messages/{id}/reaction", httpx.Handler(h.unreact).ServeHTTP)
 	r.Get("/conversations/{id}/keys", httpx.Handler(h.publicKeys).ServeHTTP)
 	r.Get("/e2e/key", httpx.Handler(h.keyPair).ServeHTTP)
 	r.Put("/e2e/key", httpx.Handler(h.setKeyPair).ServeHTTP)
@@ -114,6 +116,27 @@ func (h *Handler) send(w http.ResponseWriter, r *http.Request) error {
 	return httpx.Created(w, messageOf(m))
 }
 
+func (h *Handler) react(w http.ResponseWriter, r *http.Request) error {
+	var in struct {
+		Emoji      string `json:"emoji"`
+		Ciphertext []byte `json:"ciphertext"`
+	}
+	if err := httpx.Decode(w, r, &in); err != nil {
+		return err
+	}
+	if err := h.Svc.React(r.Context(), httpx.Me(r), chi.URLParam(r, "id"), messages.Reaction{Emoji: in.Emoji, Ciphertext: in.Ciphertext}); err != nil {
+		return err
+	}
+	return httpx.NoContent(w)
+}
+
+func (h *Handler) unreact(w http.ResponseWriter, r *http.Request) error {
+	if err := h.Svc.Unreact(r.Context(), httpx.Me(r), chi.URLParam(r, "id")); err != nil {
+		return err
+	}
+	return httpx.NoContent(w)
+}
+
 func (h *Handler) read(w http.ResponseWriter, r *http.Request) error {
 	if err := h.Svc.MarkRead(r.Context(), httpx.Me(r), chi.URLParam(r, "id")); err != nil {
 		return err
@@ -131,6 +154,11 @@ type Live struct{ Hub Sender }
 
 func (l Live) Message(userID string, m messages.Message) {
 	l.Hub.Send(userID, map[string]any{"type": "message", "message": messageOf(m)})
+}
+
+func (l Live) Reaction(userID string, e messages.ReactionEvent) {
+	l.Hub.Send(userID, map[string]any{"type": "reaction", "conversation_id": e.ConversationID, "message_id": e.MessageID,
+		"reaction": reactionOf(e.Reaction), "removed": e.Removed})
 }
 
 type conversation struct {
@@ -170,11 +198,22 @@ type message struct {
 	CreatedAt      time.Time    `json:"created_at"`
 	Sender         httpx.User   `json:"sender"`
 	Media          *httpx.Media `json:"media"`
+	Reactions      []reaction   `json:"reactions"`
 	sealed
 }
 
+// reaction: emoji in a plaintext conversation, ciphertext (base64) in an encrypted one.
+type reaction struct {
+	UserID     string `json:"user_id"`
+	Emoji      string `json:"emoji,omitempty"`
+	Ciphertext []byte `json:"ciphertext,omitempty"`
+}
+
+func reactionOf(r messages.Reaction) reaction { return reaction(r) }
+
 func messageOf(m messages.Message) message {
-	j := message{ID: m.ID, ConversationID: m.ConversationID, Body: m.Body, CreatedAt: m.CreatedAt, Sender: httpx.UserOf(m.Sender), sealed: sealed(m.Sealed)}
+	j := message{ID: m.ID, ConversationID: m.ConversationID, Body: m.Body, CreatedAt: m.CreatedAt, Sender: httpx.UserOf(m.Sender), sealed: sealed(m.Sealed),
+		Reactions: httpx.Map(m.Reactions, reactionOf)}
 	if m.Media != nil {
 		media := httpx.MediaOf(*m.Media)
 		j.Media = &media

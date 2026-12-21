@@ -28,7 +28,22 @@ type Message struct {
 	CreatedAt                time.Time
 	Sender                   core.UserRef
 	Media                    *core.MediaRef
+	Reactions                []Reaction
 	Sealed
+}
+
+// Reaction is one member's emoji on a message: plain Emoji in a plaintext conversation, otherwise
+// Ciphertext sealed with the message's own key, which the server can't read.
+type Reaction struct {
+	UserID, Emoji string
+	Ciphertext    []byte
+}
+
+// ReactionEvent tells a member's open tabs that a reaction was set or, when Removed, taken away.
+type ReactionEvent struct {
+	ConversationID, MessageID string
+	Reaction
+	Removed bool
 }
 
 // Sealed is an end-to-end encrypted message as one reader sees it: the shared ciphertext and
@@ -59,11 +74,14 @@ type Repository interface {
 	Messages(ctx context.Context, viewer, convID string, p core.Page) ([]Message, error)
 	// Send stores a message; a media id that isn't the sender's own is dropped.
 	Send(ctx context.Context, convID, sender string, m Outgoing) (string, error)
-	// Message finds a message without any reader's key.
+	// Message finds a message without any reader's key or its reactions.
 	Message(ctx context.Context, id string) (Message, error)
 	MemberIDs(ctx context.Context, convID string) ([]string, error)
 	DisplayName(ctx context.Context, user string) (string, error)
 	MarkRead(ctx context.Context, convID, user string) error
+	// SetReaction adds or replaces the user's reaction to a message.
+	SetReaction(ctx context.Context, messageID string, r Reaction) error
+	DeleteReaction(ctx context.Context, messageID, user string) error
 	// KeyPair fails with core.ErrNotFound before the user has set one up.
 	KeyPair(ctx context.Context, user string) (KeyPair, error)
 	SetKeyPair(ctx context.Context, user string, k KeyPair) error
@@ -74,6 +92,7 @@ type Repository interface {
 // Live delivers a new message to a member's open tabs.
 type Live interface {
 	Message(userID string, m Message)
+	Reaction(userID string, e ReactionEvent)
 }
 
 type Pusher interface {

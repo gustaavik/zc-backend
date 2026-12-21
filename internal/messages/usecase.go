@@ -4,6 +4,8 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"zencial/internal/core"
 )
@@ -23,6 +25,8 @@ const (
 	saltLen       = 16
 	wrappedKeyLen = 1120 + 32 + 16 // X-Wing ciphertext, AES-GCM-wrapped 32-byte message key + tag
 	maxCiphertext = 64 << 10       // 5000 characters of text plus the attachment's key, padded
+	reactionLen   = 12 + 64 + 16   // AES-GCM iv, emoji padded to 64 bytes, tag
+	maxEmoji      = 32             // bytes; the longest emoji (family + skin tones) fits
 )
 
 func (s *Service) List(ctx context.Context, viewer string) ([]Conversation, error) {
@@ -117,6 +121,74 @@ func checkSealed(out Outgoing, members []string) error {
 		}
 	}
 	return nil
+}
+
+// React sets the user's reaction to a message, replacing any earlier one, and tells every member's tabs.
+// A reaction to an encrypted message must be encrypted too, so a client bug can't leak it in plain text.
+func (s *Service) React(ctx context.Context, user, messageID string, r Reaction) error {
+	m, err := s.Repo.Message(ctx, messageID)
+	if err != nil {
+		return err
+	}
+	if err := s.member(ctx, m.ConversationID, user); err != nil {
+		return err
+	}
+	if m.Ciphertext != nil {
+		if len(r.Ciphertext) != reactionLen {
+			return core.Invalid("reaction_invalid")
+		}
+		r.Emoji = ""
+	} else if r.Ciphertext != nil || !isEmoji(r.Emoji) {
+		return core.Invalid("reaction_invalid")
+	}
+	r.UserID = user
+	if err := s.Repo.SetReaction(ctx, messageID, r); err != nil {
+		return err
+	}
+	return s.broadcast(ctx, ReactionEvent{ConversationID: m.ConversationID, MessageID: messageID, Reaction: r})
+}
+
+// Unreact removes the user's reaction to a message.
+func (s *Service) Unreact(ctx context.Context, user, messageID string) error {
+	m, err := s.Repo.Message(ctx, messageID)
+	if err != nil {
+		return err
+	}
+	if err := s.member(ctx, m.ConversationID, user); err != nil {
+		return err
+	}
+	if err := s.Repo.DeleteReaction(ctx, messageID, user); err != nil {
+		return err
+	}
+	return s.broadcast(ctx, ReactionEvent{ConversationID: m.ConversationID, MessageID: messageID, Reaction: Reaction{UserID: user}, Removed: true})
+}
+
+func (s *Service) broadcast(ctx context.Context, e ReactionEvent) error {
+	members, err := s.Repo.MemberIDs(ctx, e.ConversationID)
+	if err != nil {
+		return err
+	}
+	for _, u := range members {
+		s.Live.Reaction(u, e)
+	}
+	return nil
+}
+
+// isEmoji is a loose check for one emoji: Go has no grapheme splitting, so the browser checks exactly.
+// It wants a non-ASCII symbol or punctuation mark (‼️ and ↔️ aren't "other symbols"), or the keycap
+// mark for 1️⃣, and no letters, spaces or control characters.
+func isEmoji(s string) bool {
+	if s == "" || len(s) > maxEmoji || !utf8.ValidString(s) {
+		return false
+	}
+	symbol := false
+	for _, r := range s {
+		if unicode.IsLetter(r) || unicode.IsSpace(r) || unicode.IsControl(r) {
+			return false
+		}
+		symbol = symbol || r > unicode.MaxASCII && (unicode.IsSymbol(r) || unicode.IsPunct(r)) || r == '\u20e3'
+	}
+	return symbol
 }
 
 // KeyPair returns the user's sealed key pair, core.ErrNotFound before setup.

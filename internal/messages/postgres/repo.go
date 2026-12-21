@@ -122,8 +122,44 @@ func scanMessage(row pg.Row) (x messages.Message, err error) {
 }
 
 func (r Repo) Messages(ctx context.Context, viewer, convID string, p core.Page) ([]messages.Message, error) {
-	return pg.List(ctx, r.DB, scanMessage, selectMessage+` where x.conversation_id = $2 and ($3::uuid is null or x.id < $3)
+	ms, err := pg.List(ctx, r.DB, scanMessage, selectMessage+` where x.conversation_id = $2 and ($3::uuid is null or x.id < $3)
 		order by x.id desc limit $4`, viewer, convID, p.Before, p.Limit)
+	if err != nil || len(ms) == 0 {
+		return ms, err
+	}
+	ids := make([]string, len(ms))
+	at := make(map[string]int, len(ms))
+	for i, m := range ms {
+		ids[i], at[m.ID] = m.ID, i
+	}
+	type row struct {
+		msg string
+		messages.Reaction
+	}
+	rs, err := pg.List(ctx, r.DB, func(rw pg.Row) (x row, err error) {
+		var emoji *string
+		err = rw.Scan(&x.msg, &x.UserID, &emoji, &x.Ciphertext)
+		if emoji != nil {
+			x.Emoji = *emoji
+		}
+		return
+	}, `select message_id, user_id, emoji, ciphertext from message_reactions where message_id = any($1::uuid[]) order by created_at`, ids)
+	for _, x := range rs {
+		ms[at[x.msg]].Reactions = append(ms[at[x.msg]].Reactions, x.Reaction)
+	}
+	return ms, err
+}
+
+func (r Repo) SetReaction(ctx context.Context, messageID string, x messages.Reaction) error {
+	_, err := r.DB.Exec(ctx, `insert into message_reactions (message_id, user_id, emoji, ciphertext) values ($1, $2, nullif($3, ''), $4)
+		on conflict (message_id, user_id) do update set emoji = excluded.emoji, ciphertext = excluded.ciphertext, created_at = now()`,
+		messageID, x.UserID, x.Emoji, x.Ciphertext)
+	return err
+}
+
+func (r Repo) DeleteReaction(ctx context.Context, messageID, user string) error {
+	_, err := r.DB.Exec(ctx, `delete from message_reactions where message_id = $1 and user_id = $2`, messageID, user)
+	return err
 }
 
 func (r Repo) Send(ctx context.Context, convID, sender string, out messages.Outgoing) (id string, err error) {
