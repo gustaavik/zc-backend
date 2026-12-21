@@ -202,7 +202,7 @@ func run() error {
 			(&posthttp.Handler{Svc: &posts.Service{Repo: postRepo, Notify: notify}}).Routes(r)
 			(&friendhttp.Handler{Svc: &friends.Service{Repo: friendpg.Repo{DB: db}, Notify: notify}}).Routes(r)
 			(&communityhttp.Handler{Svc: &communities.Service{Repo: communityRepo}}).Routes(r)
-			(&eventhttp.Handler{Svc: &events.Service{Repo: eventRepo}}).Routes(r)
+			(&eventhttp.Handler{Svc: &events.Service{Repo: eventRepo, Notify: notify}}).Routes(r)
 			market.Routes(r)
 			(&messagehttp.Handler{Svc: &messages.Service{Repo: messagepg.Repo{DB: db}, Live: messagehttp.Live{Hub: hub}, Push: pushSvc}}).Routes(r)
 			(&gdprhttp.Handler{Svc: &gdpr.Service{Repo: gdprpg.Repo{DB: db}, Blobs: blobs}, SecureCookie: secure}).Routes(r)
