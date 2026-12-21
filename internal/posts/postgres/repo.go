@@ -21,20 +21,25 @@ func postCommunityOf(p string) string {
 }
 
 // canSeeOf is true when viewer ($1) may read post p: not in a private community (or its events)
-// they are not an active member of, and, for profile posts, allowed by the author's posts_visibility.
+// they are not an active member of, for profile posts allowed by the author's posts_visibility,
+// and for event posts not in an invite-only event they aren't a guest of.
 func canSeeOf(p string) string {
 	return `not exists (select 1 from communities c where c.id = ` + postCommunityOf(p) + ` and c.visibility = 'private'
 	and not exists (select 1 from community_members cm where cm.community_id = c.id and cm.user_id = $1 and cm.status = 'active'))
 	and (` + p + `.target_type <> 'profile' or exists (select 1 from users a where a.id = ` + p + `.author_id
-		and ` + pg.CanView("a.posts_visibility", "a.id", "$1") + `))`
+		and ` + pg.CanView("a.posts_visibility", "a.id", "$1") + `))
+	and (` + p + `.target_type <> 'event' or exists (select 1 from events ev where ev.id = ` + p + `.target_id
+		and ` + pg.EventGuest("ev", "$1") + `))`
 }
 
 var (
 	postCommunity = postCommunityOf("p")
 	canSee        = canSeeOf("p")
-	// restricted posts can't be shared: private-community posts and profile posts not meant for everyone.
+	// restricted posts can't be shared: private-community posts, profile posts not meant for everyone
+	// and posts in invite-only events.
 	restricted = `(exists (select 1 from communities c where c.id = ` + postCommunity + ` and c.visibility = 'private')
-	or (p.target_type = 'profile' and (select a.posts_visibility from users a where a.id = p.author_id) <> 'everyone'))`
+	or (p.target_type = 'profile' and (select a.posts_visibility from users a where a.id = p.author_id) <> 'everyone')
+	or (p.target_type = 'event' and (select ev.visibility from events ev where ev.id = p.target_id) = 'invite_only'))`
 )
 
 // friendIDs lists the viewer's ($1) accepted friends.
@@ -191,7 +196,8 @@ func (r Repo) CanPostTo(ctx context.Context, author, ttype, tid string) (ok bool
 		when 'profile' then $3::uuid = $1
 		when 'community' then exists (select 1 from community_members where community_id = $3 and user_id = $1 and status = 'active')
 		when 'event' then exists (select 1 from events e where e.id = $3 and (e.community_id is null or exists
-			(select 1 from community_members cm where cm.community_id = e.community_id and cm.user_id = $1 and cm.status = 'active')))
+			(select 1 from community_members cm where cm.community_id = e.community_id and cm.user_id = $1 and cm.status = 'active'))
+			and `+pg.EventGuest("e", "$1")+`)
 		else false end`, author, ttype, tid).Scan(&ok)
 	return
 }

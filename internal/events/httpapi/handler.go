@@ -22,6 +22,9 @@ func (h *Handler) Routes(r chi.Router) {
 	r.Put("/events/{id}/rsvp", httpx.Handler(h.rsvp).ServeHTTP)
 	r.Delete("/events/{id}/rsvp", httpx.Handler(h.unrsvp).ServeHTTP)
 	r.Get("/events/{id}/attendees", httpx.Handler(h.attendees).ServeHTTP)
+	r.Get("/events/{id}/invites", httpx.Handler(h.invites).ServeHTTP)
+	r.Post("/events/{id}/invites", httpx.Handler(h.invite).ServeHTTP)
+	r.Delete("/events/{id}/invites/{user}", httpx.Handler(h.uninvite).ServeHTTP)
 }
 
 func one(w http.ResponseWriter, e events.Event, err error) error {
@@ -50,6 +53,7 @@ type input struct {
 	EndsAt      *time.Time `json:"ends_at"`
 	CoverID     *string    `json:"cover_id"`
 	CommunityID *string    `json:"community_id"`
+	Visibility  *string    `json:"visibility"`
 }
 
 func (h *Handler) create(w http.ResponseWriter, r *http.Request) error {
@@ -108,6 +112,35 @@ func (h *Handler) attendees(w http.ResponseWriter, r *http.Request) error {
 	return httpx.OK(w, httpx.Map(as, func(a events.Attendee) attendee { return attendee{httpx.UserOf(a.User), a.Status} }))
 }
 
+func (h *Handler) invites(w http.ResponseWriter, r *http.Request) error {
+	us, err := h.Svc.Invites(r.Context(), httpx.Me(r), chi.URLParam(r, "id"))
+	if err != nil {
+		return err
+	}
+	return httpx.OK(w, httpx.Users(us))
+}
+
+func (h *Handler) invite(w http.ResponseWriter, r *http.Request) error {
+	var in struct {
+		UserIDs []string `json:"user_ids"`
+	}
+	if err := httpx.Decode(w, r, &in); err != nil {
+		return err
+	}
+	us, err := h.Svc.Invite(r.Context(), httpx.Me(r), chi.URLParam(r, "id"), in.UserIDs)
+	if err != nil {
+		return err
+	}
+	return httpx.OK(w, httpx.Users(us))
+}
+
+func (h *Handler) uninvite(w http.ResponseWriter, r *http.Request) error {
+	if err := h.Svc.Uninvite(r.Context(), httpx.Me(r), chi.URLParam(r, "id"), chi.URLParam(r, "user")); err != nil {
+		return err
+	}
+	return httpx.NoContent(w)
+}
+
 type event struct {
 	ID          string            `json:"id"`
 	Title       string            `json:"title"`
@@ -121,11 +154,13 @@ type event struct {
 	Going       int               `json:"going"`
 	Interested  int               `json:"interested"`
 	MyRSVP      *string           `json:"my_rsvp"`
+	Visibility  string            `json:"visibility"`
 }
 
 func eventOf(e events.Event) event {
 	j := event{ID: e.ID, Title: e.Title, Description: e.Description, Location: e.Location, StartsAt: e.StartsAt, EndsAt: e.EndsAt,
-		CoverID: e.CoverID, Host: httpx.UserOf(e.Host), Going: e.Going, Interested: e.Interested, MyRSVP: e.MyRSVP}
+		CoverID: e.CoverID, Host: httpx.UserOf(e.Host), Going: e.Going, Interested: e.Interested, MyRSVP: e.MyRSVP,
+		Visibility: e.Visibility}
 	if e.Community != nil {
 		j.Community = map[string]string{"slug": e.Community.Slug, "name": e.Community.Name}
 	}
