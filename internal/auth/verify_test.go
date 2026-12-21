@@ -61,3 +61,11 @@ func TestEmailVerification(t *testing.T) {
 		t.Errorf("mailed an already confirmed address")
 	}
 }
+
+func TestSignupNeedsTerms(t *testing.T) {
+	s := &Service{}
+	_, err := s.Signup(context.Background(), Signup{Email: "a@example.dk", Password: "longenough1", Handle: "anna", DisplayName: "Anna"})
+	if e, ok := err.(*core.Error); !ok || e.Code != "terms_required" {
+		t.Fatalf("want terms_required, got %v", err)
+	}
+}

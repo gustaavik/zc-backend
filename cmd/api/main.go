@@ -202,7 +202,8 @@ func run() error {
 			market.Routes(r)
 			(&messagehttp.Handler{Svc: &messages.Service{Repo: messagepg.Repo{DB: db}, Live: messagehttp.Live{Hub: hub}, Push: pushSvc}}).Routes(r)
 			(&gdprhttp.Handler{Svc: &gdpr.Service{Repo: gdprpg.Repo{DB: db}, Blobs: blobs}, SecureCookie: secure}).Routes(r)
-			(&moderationhttp.Handler{Svc: &moderation.Service{Repo: moderationpg.Repo{DB: db}, Blobs: blobs}}).Routes(r)
+			(&moderationhttp.Handler{Svc: &moderation.Service{Repo: moderationpg.Repo{DB: db}, Blobs: blobs,
+				Mail: authSvc.Mail, BaseURL: baseURL, Contact: env("LEGAL_EMAIL", "legal@zencial.net")}}).Routes(r)
 			(&pushhttp.Handler{Svc: pushSvc}).Routes(r)
 			(&notificationhttp.Handler{Svc: notifySvc}).Routes(r)
 			r.Get("/search", (&searchhttp.Handler{Svc: &search.Service{People: userRepo, Posts: postRepo,

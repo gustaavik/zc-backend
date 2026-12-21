@@ -68,6 +68,7 @@ func (h *Handler) signup(w http.ResponseWriter, r *http.Request) error {
 		Handle      string `json:"handle"`
 		DisplayName string `json:"display_name"`
 		Locale      string `json:"locale"`
+		AcceptTerms bool   `json:"accept_terms"`
 	}
 	if err := httpx.Decode(w, r, &in); err != nil {
 		return err

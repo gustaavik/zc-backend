@@ -14,6 +14,7 @@ const (
 
 type Signup struct {
 	Email, Password, Handle, DisplayName, Locale string
+	AcceptTerms                                  bool // the user confirmed they're 15+ and accept terms and privacy policy
 }
 
 type Repository interface {

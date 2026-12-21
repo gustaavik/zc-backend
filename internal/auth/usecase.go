@@ -48,6 +48,9 @@ func (s *Service) Signup(ctx context.Context, in Signup) (token string, err erro
 	if err := validPassword(in.Password); err != nil {
 		return "", err
 	}
+	if !in.AcceptTerms {
+		return "", core.Invalid("terms_required")
+	}
 	if in.Locale != "en" {
 		in.Locale = "da"
 	}

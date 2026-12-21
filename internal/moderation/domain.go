@@ -31,4 +31,19 @@ type Repository interface {
 	// Close resolves every open report about the same thing.
 	Close(ctx context.Context, subjectType, subjectID, by, status string) error
 	IsAdmin(ctx context.Context, user string) (bool, error)
+	// Parties returns who wrote the subject (nil when it's gone) and the open reports about it.
+	Parties(ctx context.Context, subjectType, subjectID string) (author *Contact, notices []Notice, err error)
+}
+
+// Contact is where a moderation email goes, in the user's language.
+type Contact struct{ Email, Locale string }
+
+// Notice is an open report: who sent it and what they said.
+type Notice struct {
+	Contact
+	Reason string
+}
+
+type Mailer interface {
+	Send(to, subject, body string) error
 }

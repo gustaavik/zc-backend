@@ -3,6 +3,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 
 	"zencial/internal/core"
 	"zencial/internal/moderation"
@@ -97,4 +98,33 @@ func (r Repo) Close(ctx context.Context, stype, sid, by, status string) error {
 func (r Repo) IsAdmin(ctx context.Context, user string) (ok bool, err error) {
 	err = r.DB.QueryRow(ctx, `select is_admin from users where id = $1`, user).Scan(&ok)
 	return
+}
+
+// authorOf finds who is answerable for each kind of subject.
+var authorOf = map[string]string{
+	"post":      `select author_id from posts where id = $1`,
+	"comment":   `select author_id from comments where id = $1`,
+	"listing":   `select seller_id from listings where id = $1`,
+	"event":     `select host_id from events where id = $1`,
+	"community": `select owner_id from communities where id = $1`,
+	"message":   `select sender_id from messages where id = $1`,
+	"user":      `select $1::uuid`,
+}
+
+func (r Repo) Parties(ctx context.Context, stype, sid string) (author *moderation.Contact, notices []moderation.Notice, err error) {
+	if q, ok := authorOf[stype]; ok {
+		var c moderation.Contact
+		err = r.DB.QueryRow(ctx, `select email::text, locale from users where id = (`+q+`)`, sid).Scan(&c.Email, &c.Locale)
+		if err == nil {
+			author = &c
+		} else if !errors.Is(err, core.ErrNotFound) {
+			return nil, nil, err
+		}
+	}
+	notices, err = pg.List(ctx, r.DB, func(row pg.Row) (n moderation.Notice, err error) {
+		err = row.Scan(&n.Email, &n.Locale, &n.Reason)
+		return
+	}, `select u.email::text, u.locale, r.reason from reports r join users u on u.id = r.reporter_id
+		where r.subject_type = $1 and r.subject_id = $2 and r.status = 'open' order by r.created_at`, stype, sid)
+	return author, notices, err
 }

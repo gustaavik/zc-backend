@@ -10,8 +10,11 @@ import (
 )
 
 type Service struct {
-	Repo  Repository
-	Blobs media.Blobs
+	Repo    Repository
+	Blobs   media.Blobs
+	Mail    Mailer // nil sends nothing
+	BaseURL string
+	Contact string // where users contest a decision (DSA art. 12)
 }
 
 func (s *Service) Report(ctx context.Context, reporter, subjectType, subjectID, reason string) error {
@@ -45,6 +48,10 @@ func (s *Service) Resolve(ctx context.Context, admin, reportID, action string) e
 	if err != nil {
 		return err
 	}
+	author, notices, err := s.Repo.Parties(ctx, stype, sid) // before Remove: afterwards the author is gone
+	if err != nil {
+		return err
+	}
 	status := "dismissed"
 	if action == "remove" {
 		keys, err := s.Repo.Remove(ctx, stype, sid)
@@ -61,5 +68,11 @@ func (s *Service) Resolve(ctx context.Context, admin, reportID, action string) e
 		}
 		status = "resolved"
 	}
-	return s.Repo.Close(ctx, stype, sid, admin, status)
+	if err := s.Repo.Close(ctx, stype, sid, admin, status); err != nil {
+		return err
+	}
+	if s.Mail != nil {
+		go s.inform(stype, status == "resolved", author, notices)
+	}
+	return nil
 }
