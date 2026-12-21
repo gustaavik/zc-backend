@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/signal"
@@ -237,19 +238,50 @@ func migrate(db *pgxpool.Pool) error {
 	return goose.Up(conn, ".")
 }
 
-// sameOrigin rejects cross-site state changes. SameSite=Lax cookies already block most CSRF;
-// this also covers same-site subdomains.
-// clientIP takes the client address from X-Real-Ip, which Traefik always overwrites with the real one.
-// Not chi's RealIP: that also trusts True-Client-IP, which clients can set freely to dodge rate limits.
+// clientIP takes the client address from X-Real-Ip, which Traefik always overwrites with its peer's address.
+// Behind Cloudflare that peer is a Cloudflare edge, so then the client is CF-Connecting-IP. Only trust that header
+// when the peer really is Cloudflare: anyone reaching the server directly could set it to dodge rate limits.
+// Not chi's RealIP: that also trusts True-Client-IP, which clients can set freely.
 func clientIP(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if ip := r.Header.Get("X-Real-Ip"); ip != "" {
 			r.RemoteAddr = ip
+			if cf := r.Header.Get("CF-Connecting-Ip"); cf != "" && fromCloudflare(ip) {
+				r.RemoteAddr = cf
+			}
 		}
 		next.ServeHTTP(w, r)
 	})
 }
 
+// shortcut: Cloudflare's ranges from https://www.cloudflare.com/ips/, copied by hand; refresh if they change.
+var cloudflare = func() []netip.Prefix {
+	var ps []netip.Prefix
+	for _, s := range strings.Fields(`173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18
+		108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13
+		104.24.0.0/14 172.64.0.0/13 131.0.72.0/22 2400:cb00::/32 2606:4700::/32 2803:f800::/32 2405:b500::/32
+		2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32`) {
+		ps = append(ps, netip.MustParsePrefix(s))
+	}
+	return ps
+}()
+
+func fromCloudflare(ip string) bool {
+	a, err := netip.ParseAddr(ip)
+	if err != nil {
+		return false
+	}
+	a = a.Unmap()
+	for _, p := range cloudflare {
+		if p.Contains(a) {
+			return true
+		}
+	}
+	return false
+}
+
+// sameOrigin rejects cross-site state changes. SameSite=Lax cookies already block most CSRF;
+// this also covers same-site subdomains.
 func sameOrigin(host string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -118,7 +118,6 @@ type OrderRepository interface {
 
 	// ClaimEvent records a payment event; false means it was handled before.
 	ClaimEvent(ctx context.Context, id string) (bool, error)
-	ForgetEvent(ctx context.Context, id string) error
 	// MarkPaid moves the session's pending order to paid and reserves the listing; ok is false if there was none.
 	MarkPaid(ctx context.Context, session, paymentIntent string) (o LockedOrder, ok bool, err error)
 	ExpireCheckout(ctx context.Context, session string) error

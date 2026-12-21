@@ -67,7 +67,7 @@ var remove = map[string]string{
 func (r Repo) Remove(ctx context.Context, stype, sid string) (keys []string, err error) {
 	q, ok := remove[stype]
 	if !ok {
-		return nil, nil
+		return nil, core.Invalid("cannot_remove") // e.g. a user: nothing here deletes accounts
 	}
 	err = r.DB.Tx(ctx, func(tx pg.DB) error {
 		if mq, ok := removeMedia[stype]; ok {

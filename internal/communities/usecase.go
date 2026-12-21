@@ -80,10 +80,18 @@ func (s *Service) Leave(ctx context.Context, user, slug string) (Community, erro
 }
 
 // Members lists active members; moderators may also list pending requests.
+// Who is in a private community is for its members only.
 func (s *Service) Members(ctx context.Context, user, slug string, pending bool) ([]Member, error) {
-	id, role, err := s.Repo.Role(ctx, user, slug)
+	c, err := s.Repo.Get(ctx, user, slug)
 	if err != nil {
 		return nil, err
+	}
+	id, role := c.ID, ""
+	if c.MyRole != nil && *c.MyRole != "pending" {
+		role = *c.MyRole
+	}
+	if c.Visibility == "private" && role == "" {
+		return nil, core.ErrNotFound
 	}
 	status := "active"
 	if pending {
@@ -107,7 +115,7 @@ func (s *Service) SetMember(ctx context.Context, user, slug, member, role string
 	if (role != "member" && myRole != "owner") || role == "owner" {
 		return core.ErrForbidden
 	}
-	return s.Repo.SetMember(ctx, id, member, role)
+	return s.Repo.SetMember(ctx, id, member, role, myRole)
 }
 
 func (s *Service) Kick(ctx context.Context, user, slug, member string) error {

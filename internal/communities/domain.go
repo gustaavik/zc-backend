@@ -46,7 +46,8 @@ type Repository interface {
 	Leave(ctx context.Context, id, user string) error
 	Members(ctx context.Context, id, status string) ([]Member, error)
 	// SetMember approves and/or sets the role of anyone but the owner.
-	SetMember(ctx context.Context, id, user, role string) error
+	// SetMember approves or re-roles a member; only an owner (byRole) may change a moderator.
+	SetMember(ctx context.Context, id, user, role, byRole string) error
 	// Kick removes a member, or a moderator when by is the owner; never the owner.
 	Kick(ctx context.Context, id, user, byRole string) error
 }

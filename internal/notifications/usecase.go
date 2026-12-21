@@ -24,8 +24,11 @@ func (s *Service) Notify(ctx context.Context, userID, actorID, kind, subjectType
 	}
 	s.Live.Notification(userID, kind)
 	if s.Push != nil {
-		if subjectType == "post" {
+		switch subjectType {
+		case "post":
 			url = "/p/" + subjectID
+		case "order":
+			url = "/marketplace/orders/" + subjectID
 		}
 		go s.Push.Push(context.WithoutCancel(ctx), userID, kind, actorName, url)
 	}

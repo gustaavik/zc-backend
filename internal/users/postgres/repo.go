@@ -3,7 +3,6 @@ package postgres
 
 import (
 	"context"
-	"strings"
 
 	"zencial/internal/platform/pg"
 	"zencial/internal/users"
@@ -61,10 +60,6 @@ func (r Repo) Search(ctx context.Context, viewer, q string, limit int) ([]users.
 	return pg.List(ctx, r.DB, func(row pg.Row) (m users.Match, err error) {
 		return m, row.Scan(append(pg.UserDest(&m.User), &m.Friendship)...)
 	}, `select `+pg.UserCols("u")+`, `+relation+`
-		from users u where (u.handle::text || ' ' || u.display_name) ilike '%' || $2 || '%'
-		order by similarity(u.handle::text || ' ' || u.display_name, $2) desc limit $3`, viewer, escapeLike(q), limit)
-}
-
-func escapeLike(s string) string {
-	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
+		from users u where (u.handle::text || ' ' || u.display_name) ilike `+pg.Contains("$2")+`
+		order by similarity(u.handle::text || ' ' || u.display_name, $2) desc limit $3`, viewer, q, limit)
 }

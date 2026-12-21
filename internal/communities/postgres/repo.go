@@ -29,7 +29,7 @@ func (r Repo) List(ctx context.Context, viewer string, q communities.ListQuery) 
 		order = `c.name`
 	}
 	if q.Q != "" {
-		where += ` and (c.search @@ (websearch_to_tsquery('danish', $3) || websearch_to_tsquery('english', $3)) or c.name ilike '%' || $3 || '%')`
+		where += ` and (c.search @@ (websearch_to_tsquery('danish', $3) || websearch_to_tsquery('english', $3)) or c.name ilike ` + pg.Contains("$3") + `)`
 	}
 	return pg.List(ctx, r.DB, scan, `select `+cols+` from communities c where `+where+
 		` and ($3::text = $3::text) order by `+order+` limit $2`, viewer, q.Limit, q.Q)
@@ -39,7 +39,7 @@ const tsq = `(websearch_to_tsquery('danish', $2) || websearch_to_tsquery('englis
 
 func (r Repo) Search(ctx context.Context, viewer, q string, limit int) ([]communities.Community, error) {
 	return pg.List(ctx, r.DB, scan, `select `+cols+` from communities c
-		where c.search @@ `+tsq+` or c.name ilike '%' || replace(replace(replace($2, '\', '\\'), '%', '\%'), '_', '\_') || '%'
+		where c.search @@ `+tsq+` or c.name ilike `+pg.Contains("$2")+`
 		order by ts_rank(c.search, `+tsq+`) desc limit $3`, viewer, q, limit)
 }
 
@@ -99,9 +99,9 @@ func (r Repo) Members(ctx context.Context, id, status string) ([]communities.Mem
 		order by case m.role when 'owner' then 0 when 'moderator' then 1 else 2 end, u.display_name`, id, status)
 }
 
-func (r Repo) SetMember(ctx context.Context, id, user, role string) error {
+func (r Repo) SetMember(ctx context.Context, id, user, role, byRole string) error {
 	_, err := r.DB.Exec(ctx, `update community_members set status = 'active', role = $3
-		where community_id = $1 and user_id = $2 and role <> 'owner'`, id, user, role)
+		where community_id = $1 and user_id = $2 and role <> 'owner' and (role = 'member' or $4 = 'owner')`, id, user, role, byRole)
 	return err
 }
 

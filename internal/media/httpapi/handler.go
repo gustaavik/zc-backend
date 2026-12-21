@@ -7,8 +7,10 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"time"
 
 	"github.com/go-chi/chi/v5"
+	"golang.org/x/time/rate"
 
 	"zencial/internal/core"
 	"zencial/internal/media"
@@ -21,7 +23,8 @@ type Handler struct{ Svc *media.Service }
 func (h *Handler) Routes(r chi.Router) {
 	r.Get("/{id}", httpx.Handler(h.serve).ServeHTTP)
 	r.Get("/{id}/{variant}", httpx.Handler(h.serve).ServeHTTP)
-	r.With(httpx.Require).Post("/", httpx.Handler(h.upload).ServeHTTP)
+	// 30 uploads, then one every 2 minutes: /tmp and the bucket are shared by everyone.
+	r.With(httpx.Require, httpx.Limit(rate.Every(2*time.Minute), 30, httpx.Me)).Post("/", httpx.Handler(h.upload).ServeHTTP)
 }
 
 func (h *Handler) upload(w http.ResponseWriter, r *http.Request) error {

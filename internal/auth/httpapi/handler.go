@@ -2,10 +2,7 @@
 package httpapi
 
 import (
-	"maps"
-	"net"
 	"net/http"
-	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -48,7 +45,7 @@ type Handler struct {
 
 func (h *Handler) Routes(r chi.Router) {
 	// Only the endpoints that take a password, token or email are limited; logout and OAuth must always work.
-	r.With(limitPerIP(rate.Every(6*time.Second), 10)).Group(func(r chi.Router) {
+	r.With(httpx.Limit(rate.Every(6*time.Second), 10, httpx.ClientIP)).Group(func(r chi.Router) {
 		r.Post("/signup", httpx.Handler(h.signup).ServeHTTP)
 		r.Post("/login", httpx.Handler(h.login).ServeHTTP)
 		r.Post("/reset/request", httpx.Handler(h.requestReset).ServeHTTP)
@@ -142,39 +139,4 @@ func (h *Handler) resend(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	return httpx.NoContent(w)
-}
-
-// limitPerIP is a token bucket per client IP (set by chi's RealIP upstream).
-// shortcut: in-memory and per-process; move to Redis/Postgres if the API runs as several replicas.
-func limitPerIP(every rate.Limit, burst int) func(http.Handler) http.Handler {
-	var mu sync.Mutex
-	buckets := map[string]*rate.Limiter{}
-	go func() {
-		for range time.Tick(10 * time.Minute) {
-			mu.Lock()
-			// Forget only limiters that have refilled; clearing all would hand every attacker a fresh budget.
-			maps.DeleteFunc(buckets, func(_ string, l *rate.Limiter) bool { return l.Tokens() >= float64(burst) })
-			mu.Unlock()
-		}
-	}()
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			ip := r.RemoteAddr
-			if host, _, err := net.SplitHostPort(ip); err == nil {
-				ip = host // without a proxy RemoteAddr carries the port, which changes per connection
-			}
-			mu.Lock()
-			l, ok := buckets[ip]
-			if !ok {
-				l = rate.NewLimiter(every, burst)
-				buckets[ip] = l
-			}
-			mu.Unlock()
-			if !l.Allow() {
-				httpx.JSON(w, http.StatusTooManyRequests, map[string]string{"error": "rate_limited"})
-				return
-			}
-			next.ServeHTTP(w, r)
-		})
-	}
 }

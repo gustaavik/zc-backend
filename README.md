@@ -86,8 +86,6 @@ Operating it: use the server's kubeconfig (`/etc/rancher/k3s/k3s.yaml`, with the
 `kubectl` or Headlamp. Logs: `kubectl -n zencial logs deploy/api`. SQL: `kubectl -n zencial exec postgres-0 -- psql
 -U postgres -d zencial`. A CronJob dumps the database nightly to the `postgres-backup` volume (14 days, same disk).
 
-`deploy/docker-compose.yml` is the earlier Coolify stack, kept for reference.
-
 Known limits (search `shortcut:` in the code): the WebSocket hub and login rate limiter are in-process, so run one API replica,
 or move them to Postgres LISTEN/NOTIFY and a shared store first.
 

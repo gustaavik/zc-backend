@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"strings"
 	"time"
 
@@ -18,11 +19,27 @@ type Service struct {
 }
 
 func (s *Service) Subscribe(ctx context.Context, user string, sub Subscription) error {
-	// Browsers' push services are always https; anything else would make us POST into our own network.
-	if !strings.HasPrefix(sub.Endpoint, "https://") || sub.P256dh == "" || sub.Auth == "" || len(sub.Endpoint) > 2000 {
+	if !pushService(sub.Endpoint) || sub.P256dh == "" || sub.Auth == "" || len(sub.Endpoint) > 2000 {
 		return core.Invalid("invalid")
 	}
 	return s.Repo.Save(ctx, user, sub)
+}
+
+// pushHosts are the browsers' push services. We POST to the endpoint on every notification,
+// so any other host would let a user aim those requests into our own network.
+var pushHosts = []string{"fcm.googleapis.com", "updates.push.services.mozilla.com", "web.push.apple.com", ".notify.windows.com"}
+
+func pushService(endpoint string) bool {
+	u, err := url.Parse(endpoint)
+	if err != nil || u.Scheme != "https" || u.Port() != "" {
+		return false
+	}
+	for _, h := range pushHosts {
+		if u.Hostname() == h || (strings.HasPrefix(h, ".") && strings.HasSuffix(u.Hostname(), h)) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Service) Unsubscribe(ctx context.Context, user, endpoint string) error {

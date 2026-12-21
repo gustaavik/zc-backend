@@ -39,7 +39,7 @@ const tsq = `(websearch_to_tsquery('danish', $3) || websearch_to_tsquery('englis
 
 func (r Listings) List(ctx context.Context, q marketplace.ListingQuery) ([]marketplace.Listing, error) {
 	return r.list(ctx, selectListing+` where ($1::uuid is null or l.id < $1)
-		and ($3 = '' or l.search @@ `+tsq+` or l.title ilike '%' || $3 || '%')
+		and ($3 = '' or l.search @@ `+tsq+` or l.title ilike `+pg.Contains("$3")+`)
 		and ($4 = '' or l.category = $4)
 		and (case when $5 = '' then l.status <> 'sold' else l.seller_id = nullif($5, '')::uuid end)
 		and l.price_minor between $6 and $7
@@ -48,7 +48,7 @@ func (r Listings) List(ctx context.Context, q marketplace.ListingQuery) ([]marke
 
 func (r Listings) Search(ctx context.Context, q string, limit int) ([]marketplace.Listing, error) {
 	return r.list(ctx, selectListing+` where l.status <> 'sold' and (l.search @@ (websearch_to_tsquery('danish', $1) || websearch_to_tsquery('english', $1))
-		or l.title ilike '%' || replace(replace(replace($1, '\', '\\'), '%', '\%'), '_', '\_') || '%') order by l.id desc limit $2`, q, limit)
+		or l.title ilike `+pg.Contains("$1")+`) order by l.id desc limit $2`, q, limit)
 }
 
 func (r Listings) Get(ctx context.Context, id string) (marketplace.Listing, error) {

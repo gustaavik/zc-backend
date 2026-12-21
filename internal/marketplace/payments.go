@@ -164,43 +164,52 @@ func (s *PaymentService) Cancel(ctx context.Context, seller, id string) (Order, 
 
 var ErrBadSignature = core.Invalid("bad_signature")
 
-// HandleWebhook verifies and applies a provider event, once per event id.
+// HandleWebhook verifies and applies a provider event, once per event id. Claiming and applying share one
+// transaction, so a failure un-claims the event and the provider's retry runs it again.
 func (s *PaymentService) HandleWebhook(ctx context.Context, payload []byte, signature string) error {
 	ev, err := s.Gateway.ParseEvent(payload, signature)
 	if err != nil {
 		return ErrBadSignature
 	}
-	first, err := s.Orders.ClaimEvent(ctx, ev.ID)
-	if err != nil || !first {
-		return err // a redelivery is fine
-	}
-	if err := s.apply(ctx, ev); err != nil {
-		slog.Error("payment event failed", "type", ev.Type, "id", ev.ID, "err", err)
-		s.Orders.ForgetEvent(ctx, ev.ID) // let the provider retry
+	var paid *LockedOrder
+	err = s.Orders.Tx(ctx, func(tx OrderRepository) error {
+		first, err := tx.ClaimEvent(ctx, ev.ID)
+		if err != nil || !first {
+			return err // a redelivery is fine
+		}
+		paid, err = apply(ctx, tx, ev)
 		return err
+	})
+	if err != nil {
+		slog.Error("payment event failed", "type", ev.Type, "id", ev.ID, "err", err)
+		return err
+	}
+	if paid != nil {
+		s.Notify.Notify(ctx, paid.SellerID, paid.BuyerID, "order", "order", paid.ID)
 	}
 	return nil
 }
 
-func (s *PaymentService) apply(ctx context.Context, ev PaymentEvent) error {
+// apply runs one event in tx; it returns the order a checkout just paid, for the seller's notification.
+func apply(ctx context.Context, tx OrderRepository, ev PaymentEvent) (*LockedOrder, error) {
 	switch ev.Type {
 	case EventCheckoutCompleted:
 		if !ev.Paid || ev.PaymentIntent == "" {
-			return nil
+			return nil, nil
 		}
-		o, ok, err := s.Orders.MarkPaid(ctx, ev.Session, ev.PaymentIntent)
-		if ok {
-			s.Notify.Notify(ctx, o.SellerID, o.BuyerID, "order", "order", o.ID)
+		o, ok, err := tx.MarkPaid(ctx, ev.Session, ev.PaymentIntent)
+		if !ok || err != nil {
+			return nil, err
 		}
-		return err
+		return &o, nil
 	case EventCheckoutExpired:
-		return s.Orders.ExpireCheckout(ctx, ev.Session)
+		return nil, tx.ExpireCheckout(ctx, ev.Session)
 	case EventAccountUpdated:
-		return s.Orders.SetPayouts(ctx, ev.Account, ev.PayoutsEnabled)
+		return nil, tx.SetPayouts(ctx, ev.Account, ev.PayoutsEnabled)
 	case EventRefunded:
-		return s.Orders.RefundedByProvider(ctx, ev.PaymentIntent)
+		return nil, tx.RefundedByProvider(ctx, ev.PaymentIntent)
 	}
-	return nil
+	return nil, nil
 }
 
 // RunAutoRelease pays sellers for orders shipped more than AutoRelease ago without a complaint.

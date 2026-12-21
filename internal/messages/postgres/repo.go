@@ -80,8 +80,10 @@ func (r Repo) Open(ctx context.Context, members []string) (id string, err error)
 		if _, err := tx.Exec(ctx, `select pg_advisory_xact_lock(hashtext(array_to_string($1::uuid[], ',')))`, members); err != nil {
 			return err
 		}
-		err := tx.QueryRow(ctx, `select conversation_id from conversation_members group by conversation_id
-			having array_agg(user_id order by user_id) = $1::uuid[]`, members).Scan(&id)
+		// Only conversations of one member (index conversation_members_user), not the whole table.
+		err := tx.QueryRow(ctx, `select conversation_id from conversation_members
+			where conversation_id in (select conversation_id from conversation_members where user_id = $2)
+			group by conversation_id having array_agg(user_id order by user_id) = $1::uuid[]`, members, members[0]).Scan(&id)
 		if !errors.Is(err, core.ErrNotFound) {
 			return err
 		}

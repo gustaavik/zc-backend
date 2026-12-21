@@ -7,6 +7,11 @@ import (
 	"zencial/internal/core"
 )
 
+// Contains is an ILIKE pattern matching param ($2, …) anywhere, with its % and _ taken literally.
+func Contains(param string) string {
+	return `'%' || replace(replace(replace(` + param + `, '\', '\\'), '%', '\%'), '_', '\_') || '%'`
+}
+
 // UserCols selects the five columns of a core.UserRef from users aliased a.
 func UserCols(a string) string {
 	return strings.ReplaceAll(`a.id, a.handle, a.display_name, a.avatar_id, a.verified_at is not null`, "a.", a+".")

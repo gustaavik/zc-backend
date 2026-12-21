@@ -147,11 +147,6 @@ func (r Orders) ClaimEvent(ctx context.Context, id string) (bool, error) {
 	return n == 1, err
 }
 
-func (r Orders) ForgetEvent(ctx context.Context, id string) error {
-	_, err := r.DB.Exec(ctx, `delete from stripe_events where id = $1`, id)
-	return err
-}
-
 func (r Orders) MarkPaid(ctx context.Context, session, paymentIntent string) (o marketplace.LockedOrder, ok bool, err error) {
 	err = r.DB.QueryRow(ctx, `with e as (insert into order_events (order_id, status, payment_intent)
 			select id, 'paid', $2 from order_state where id = (select order_id from order_events where checkout_session = $1) and status = 'pending'
