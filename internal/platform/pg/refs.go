@@ -70,9 +70,13 @@ func TakesRequests(o, viewer string) string {
 // CanView is true when viewer may see what owner shared with audience: a column or literal holding
 // 'everyone', 'friends' or 'only_me' (users.posts_visibility and the like).
 func CanView(audience, owner, viewer string) string {
-	return `(` + owner + ` = ` + viewer + ` or ` + audience + ` = 'everyone' or (` + audience + ` = 'friends' and exists (
-		select 1 from friendships f where f.status = 'accepted' and ((f.requester_id = ` + viewer + ` and f.addressee_id = ` + owner + `)
-			or (f.requester_id = ` + owner + ` and f.addressee_id = ` + viewer + `)))))`
+	return `(` + owner + ` = ` + viewer + ` or ` + audience + ` = 'everyone' or (` + audience + ` = 'friends' and ` + Friends(owner, viewer) + `))`
+}
+
+// Friends is true when users a and b (columns or params) are accepted friends.
+func Friends(a, b string) string {
+	return `exists (select 1 from friendships f where f.status = 'accepted'
+		and ((f.requester_id = ` + a + ` and f.addressee_id = ` + b + `) or (f.requester_id = ` + b + ` and f.addressee_id = ` + a + `)))`
 }
 
 // EventGuest is true when viewer may see event e (an alias of events) as far as its own visibility goes:

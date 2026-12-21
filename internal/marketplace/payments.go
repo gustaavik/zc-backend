@@ -194,16 +194,16 @@ func (s *PaymentService) HandleWebhook(ctx context.Context, payload []byte, sign
 func apply(ctx context.Context, tx OrderRepository, ev PaymentEvent) (*LockedOrder, error) {
 	switch ev.Type {
 	case EventCheckoutCompleted:
-		if !ev.Paid || ev.PaymentIntent == "" {
+		if !ev.Paid || ev.PaymentIntent == "" || ev.OrderID == "" {
 			return nil, nil
 		}
-		o, ok, err := tx.MarkPaid(ctx, ev.Session, ev.PaymentIntent)
+		o, ok, err := tx.MarkPaid(ctx, ev.OrderID, ev.PaymentIntent)
 		if !ok || err != nil {
 			return nil, err
 		}
 		return &o, nil
 	case EventCheckoutExpired:
-		return nil, tx.ExpireCheckout(ctx, ev.Session)
+		return nil, tx.ExpireCheckout(ctx, ev.OrderID)
 	case EventAccountUpdated:
 		return nil, tx.SetPayouts(ctx, ev.Account, ev.PayoutsEnabled)
 	case EventRefunded:

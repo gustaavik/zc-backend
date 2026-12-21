@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"golang.org/x/time/rate"
 
 	"zencial/internal/events"
 	"zencial/internal/platform/httpx"
@@ -23,7 +24,7 @@ func (h *Handler) Routes(r chi.Router) {
 	r.Delete("/events/{id}/rsvp", httpx.Handler(h.unrsvp).ServeHTTP)
 	r.Get("/events/{id}/attendees", httpx.Handler(h.attendees).ServeHTTP)
 	r.Get("/events/{id}/invites", httpx.Handler(h.invites).ServeHTTP)
-	r.Post("/events/{id}/invites", httpx.Handler(h.invite).ServeHTTP)
+	r.With(httpx.Limit(rate.Every(30*time.Second), 10, httpx.Me)).Post("/events/{id}/invites", httpx.Handler(h.invite).ServeHTTP)
 	r.Delete("/events/{id}/invites/{user}", httpx.Handler(h.uninvite).ServeHTTP)
 }
 

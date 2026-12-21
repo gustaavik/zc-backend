@@ -55,7 +55,7 @@ func TestWebhookMarksOrderPaidOnce(t *testing.T) {
 	orders := postgres.Orders{DB: db}
 	order, err := orders.Create(ctx, marketplace.NewOrder{ListingID: listing, BuyerID: buyer, SellerID: seller, Title: "Cykel", Currency: "DKK", Amount: 10000, Fee: 500})
 	must(err)
-	must(orders.SetCheckout(ctx, order, "cs_"+sfx))
+	// No SetCheckout: as if the API died right after creating the checkout. The order must still be found.
 	if _, err := orders.Create(ctx, marketplace.NewOrder{ListingID: listing, BuyerID: buyer, SellerID: seller, Title: "Cykel", Currency: "DKK", Amount: 1, Fee: 0}); err == nil {
 		t.Fatal("second live order on one listing was allowed")
 	}
@@ -64,7 +64,8 @@ func TestWebhookMarksOrderPaidOnce(t *testing.T) {
 	h := &Handler{Payments: &marketplace.PaymentService{Orders: orders, Listings: postgres.Listings{DB: db},
 		Gateway: stripe.Gateway{WebhookSecret: "whsec_test"}, Notify: notify}}
 	payload := fmt.Sprintf(`{"id":"evt_%s","object":"event","type":"checkout.session.completed","api_version":"%s",
-		"data":{"object":{"id":"cs_%s","object":"checkout.session","payment_status":"paid","payment_intent":"pi_%s"}}}`, sfx, stripeapi.APIVersion, sfx, sfx)
+		"data":{"object":{"id":"cs_%s","object":"checkout.session","client_reference_id":"%s","payment_status":"paid","payment_intent":"pi_%s"}}}`,
+		sfx, stripeapi.APIVersion, sfx, order, sfx)
 
 	send := func(sig string) int {
 		req := httptest.NewRequest(http.MethodPost, "/api/payments/webhook", strings.NewReader(payload))
@@ -90,7 +91,7 @@ func TestWebhookMarksOrderPaidOnce(t *testing.T) {
 	var history string
 	must(pool.QueryRow(ctx, `select string_agg(status || coalesce(':' || checkout_session, '') || coalesce(':' || payment_intent, ''), ' ' order by id)
 		from order_events where order_id = $1`, order).Scan(&history))
-	if want := "pending pending:cs_" + sfx + " paid:pi_" + sfx; history != want {
+	if want := "pending paid:pi_" + sfx; history != want {
 		t.Fatalf("history %q, want %q", history, want)
 	}
 	for _, q := range []string{`update orders set title = 'x' where id = $1`, `delete from orders where id = $1`,

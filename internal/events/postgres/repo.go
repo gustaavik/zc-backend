@@ -113,8 +113,7 @@ func (r Repo) Invite(ctx context.Context, id, host string, users []string) ([]st
 		`insert into event_invites (event_id, user_id, invited_by)
 		select $1, u, $2 from unnest($3::uuid[]) u join events e on e.id = $1
 		where u <> $2 and case when e.community_id is null
-			then exists (select 1 from friendships f where f.status = 'accepted'
-				and ((f.requester_id = $2 and f.addressee_id = u) or (f.requester_id = u and f.addressee_id = $2)))
+			then `+pg.Friends("$2", "u")+`
 			else exists (select 1 from community_members cm where cm.community_id = e.community_id and cm.user_id = u and cm.status = 'active') end
 		on conflict do nothing returning user_id`, id, host, users)
 }

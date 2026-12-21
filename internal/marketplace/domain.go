@@ -118,9 +118,9 @@ type OrderRepository interface {
 
 	// ClaimEvent records a payment event; false means it was handled before.
 	ClaimEvent(ctx context.Context, id string) (bool, error)
-	// MarkPaid moves the session's pending order to paid and reserves the listing; ok is false if there was none.
-	MarkPaid(ctx context.Context, session, paymentIntent string) (o LockedOrder, ok bool, err error)
-	ExpireCheckout(ctx context.Context, session string) error
+	// MarkPaid moves a pending order to paid and reserves the listing; ok is false if it wasn't pending.
+	MarkPaid(ctx context.Context, orderID, paymentIntent string) (o LockedOrder, ok bool, err error)
+	ExpireCheckout(ctx context.Context, orderID string) error
 	SetPayouts(ctx context.Context, account string, enabled bool) error
 	RefundedByProvider(ctx context.Context, paymentIntent string) error
 }
@@ -152,8 +152,9 @@ type Transfer struct {
 type PaymentEvent struct {
 	ID   string
 	Type EventType
-	// checkout events
-	Session, PaymentIntent string
+	// checkout events. OrderID comes back from the checkout itself (client_reference_id), so a paid
+	// checkout finds its order even if saving the checkout's id on the order never happened.
+	OrderID, PaymentIntent string
 	Paid                   bool
 	// account events
 	Account        string

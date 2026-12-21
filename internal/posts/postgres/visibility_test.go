@@ -77,4 +77,11 @@ func TestPrivateCommunityPostsStayPrivate(t *testing.T) {
 	if got := seen(outsider); len(got) > 0 {
 		t.Errorf("outsider sees the private post via %v", got)
 	}
+
+	// Deleting the community (owner leaves the site, or an admin removes it) must not make its posts public.
+	_, err = pool.Exec(ctx, `delete from communities where id = $1`, community)
+	must(err)
+	if got := seen(outsider); len(got) > 0 {
+		t.Errorf("outsider sees a deleted private community's post via %v", got)
+	}
 }

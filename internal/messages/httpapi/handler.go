@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"golang.org/x/time/rate"
 
 	"zencial/internal/messages"
 	"zencial/internal/platform/httpx"
@@ -15,10 +16,11 @@ type Handler struct{ Svc *messages.Service }
 
 func (h *Handler) Routes(r chi.Router) {
 	r.Get("/conversations", httpx.Handler(h.list).ServeHTTP)
-	r.Post("/conversations", httpx.Handler(h.open).ServeHTTP)
+	// Limits on what lands in other people's inboxes; generous for real chatting.
+	r.With(httpx.Limit(rate.Every(30*time.Second), 10, httpx.Me)).Post("/conversations", httpx.Handler(h.open).ServeHTTP)
 	r.Get("/conversations/{id}", httpx.Handler(h.get).ServeHTTP)
 	r.Get("/conversations/{id}/messages", httpx.Handler(h.messages).ServeHTTP)
-	r.Post("/conversations/{id}/messages", httpx.Handler(h.send).ServeHTTP)
+	r.With(httpx.Limit(rate.Every(time.Second), 30, httpx.Me)).Post("/conversations/{id}/messages", httpx.Handler(h.send).ServeHTTP)
 	r.Post("/conversations/{id}/read", httpx.Handler(h.read).ServeHTTP)
 	r.Put("/messages/{id}/reaction", httpx.Handler(h.react).ServeHTTP)
 	r.Delete("/messages/{id}/reaction", httpx.Handler(h.unreact).ServeHTTP)

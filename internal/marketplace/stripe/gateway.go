@@ -106,7 +106,7 @@ func (g Gateway) ParseEvent(payload []byte, signature string) (marketplace.Payme
 		if err := s.UnmarshalJSON(ev.Data.Raw); err != nil {
 			return out, err
 		}
-		out.Type, out.Session = marketplace.EventCheckoutExpired, s.ID
+		out.Type, out.OrderID = marketplace.EventCheckoutExpired, s.ClientReferenceID
 		if ev.Type == "checkout.session.completed" {
 			out.Type, out.Paid = marketplace.EventCheckoutCompleted, s.PaymentStatus == stripe.CheckoutSessionPaymentStatusPaid
 		}

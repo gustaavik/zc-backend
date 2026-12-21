@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"golang.org/x/time/rate"
 
 	"zencial/internal/platform/httpx"
 	"zencial/internal/posts"
@@ -17,14 +18,16 @@ type Handler struct{ Svc *posts.Service }
 func (h *Handler) Routes(r chi.Router) {
 	r.Get("/feed", httpx.Handler(h.feed).ServeHTTP)
 	r.Get("/posts", httpx.Handler(h.byTarget).ServeHTTP)
-	r.Post("/posts", httpx.Handler(h.create).ServeHTTP)
+	// Posting, commenting and reacting notify others; limit them per user.
+	writes := httpx.Limit(rate.Every(10*time.Second), 20, httpx.Me)
+	r.With(writes).Post("/posts", httpx.Handler(h.create).ServeHTTP)
 	r.Get("/posts/{id}", httpx.Handler(h.get).ServeHTTP)
 	r.Patch("/posts/{id}", httpx.Handler(h.edit).ServeHTTP)
 	r.Delete("/posts/{id}", httpx.Handler(h.delete).ServeHTTP)
 	r.Get("/posts/{id}/comments", httpx.Handler(h.comments).ServeHTTP)
-	r.Post("/posts/{id}/comments", httpx.Handler(h.addComment).ServeHTTP)
+	r.With(writes).Post("/posts/{id}/comments", httpx.Handler(h.addComment).ServeHTTP)
 	r.Delete("/comments/{id}", httpx.Handler(h.deleteComment).ServeHTTP)
-	r.Put("/reactions/{type}/{id}", httpx.Handler(h.react).ServeHTTP)
+	r.With(httpx.Limit(rate.Every(time.Second), 60, httpx.Me)).Put("/reactions/{type}/{id}", httpx.Handler(h.react).ServeHTTP)
 	r.Delete("/reactions/{type}/{id}", httpx.Handler(h.unreact).ServeHTTP)
 }
 

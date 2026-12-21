@@ -36,7 +36,9 @@ func (r Repo) UserByEmail(ctx context.Context, email string) (id, hash string, e
 }
 
 func (r Repo) CreateSession(ctx context.Context, h []byte, userID string, exp time.Time) error {
-	_, err := r.DB.Exec(ctx, `with old as (delete from sessions where user_id = $2 and expires_at < now())
+	// Every login sweeps all expired sessions, so those of people who never come back go too.
+	// shortcut: no index on expires_at; add one if sessions grow past ~100k rows.
+	_, err := r.DB.Exec(ctx, `with old as (delete from sessions where expires_at < now())
 		insert into sessions (token_hash, user_id, expires_at) values ($1, $2, $3)`, h, userID, exp)
 	return err
 }

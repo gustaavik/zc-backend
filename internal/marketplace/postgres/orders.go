@@ -147,22 +147,22 @@ func (r Orders) ClaimEvent(ctx context.Context, id string) (bool, error) {
 	return n == 1, err
 }
 
-func (r Orders) MarkPaid(ctx context.Context, session, paymentIntent string) (o marketplace.LockedOrder, ok bool, err error) {
+func (r Orders) MarkPaid(ctx context.Context, orderID, paymentIntent string) (o marketplace.LockedOrder, ok bool, err error) {
 	err = r.DB.QueryRow(ctx, `with e as (insert into order_events (order_id, status, payment_intent)
-			select id, 'paid', $2 from order_state where id = (select order_id from order_events where checkout_session = $1) and status = 'pending'
+			select id, 'paid', $2 from order_state where id = $1::uuid and status = 'pending'
 			returning order_id),
 		o as (select x.id, x.listing_id, x.seller_id, x.buyer_id from orders x join e on e.order_id = x.id),
 		l as (update listings set status = 'reserved' where id = (select listing_id from o))
-		select id, seller_id, buyer_id from o`, session, paymentIntent).Scan(&o.ID, &o.SellerID, &o.BuyerID)
+		select id, seller_id, buyer_id from o`, orderID, paymentIntent).Scan(&o.ID, &o.SellerID, &o.BuyerID)
 	if errors.Is(err, core.ErrNotFound) {
 		return o, false, nil
 	}
 	return o, err == nil, err
 }
 
-func (r Orders) ExpireCheckout(ctx context.Context, session string) error {
+func (r Orders) ExpireCheckout(ctx context.Context, orderID string) error {
 	_, err := r.DB.Exec(ctx, `insert into order_events (order_id, status)
-		select id, 'cancelled' from order_state where id = (select order_id from order_events where checkout_session = $1) and status = 'pending'`, session)
+		select id, 'cancelled' from order_state where id = $1::uuid and status = 'pending'`, orderID)
 	return err
 }
 
