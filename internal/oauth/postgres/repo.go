@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	"zencial/internal/core"
+	invitespg "zencial/internal/invites/postgres"
 	"zencial/internal/oauth"
 	"zencial/internal/platform/pg"
 )
@@ -16,15 +17,15 @@ var _ oauth.Repository = Repo{}
 
 func (r Repo) SaveState(ctx context.Context, s oauth.State) error {
 	_, err := r.DB.Exec(ctx, `with old as (delete from oauth_states where expires_at < now())
-		insert into oauth_states (state, provider, verifier, nonce, link_user, next, expires_at)
-		values ($1, $2, $3, $4, $5, $6, $7)`, s.State, s.Provider, s.Verifier, s.Nonce, s.LinkUser, s.Next, s.ExpiresAt)
+		insert into oauth_states (state, provider, verifier, nonce, link_user, next, expires_at, invite)
+		values ($1, $2, $3, $4, $5, $6, $7, $8)`, s.State, s.Provider, s.Verifier, s.Nonce, s.LinkUser, s.Next, s.ExpiresAt, s.Invite)
 	return err
 }
 
 func (r Repo) TakeState(ctx context.Context, state, provider string) (s oauth.State, err error) {
 	err = r.DB.QueryRow(ctx, `delete from oauth_states where state = $1 and provider = $2 and expires_at > now()
-		returning state, provider, verifier, nonce, link_user, next, expires_at`, state, provider).
-		Scan(&s.State, &s.Provider, &s.Verifier, &s.Nonce, &s.LinkUser, &s.Next, &s.ExpiresAt)
+		returning state, provider, verifier, nonce, link_user, next, expires_at, invite`, state, provider).
+		Scan(&s.State, &s.Provider, &s.Verifier, &s.Nonce, &s.LinkUser, &s.Next, &s.ExpiresAt, &s.Invite)
 	return
 }
 
@@ -56,11 +57,27 @@ func (r Repo) UserByEmail(ctx context.Context, email string) (id string, hasPass
 	return
 }
 
-func (r Repo) CreateUser(ctx context.Context, email, handle, name string) (string, bool, error) {
+var errHandleTaken = errors.New("handle taken")
+
+func (r Repo) CreateUser(ctx context.Context, email, handle, name, invite string) (string, bool, error) {
 	var id string
-	err := r.DB.QueryRow(ctx, `insert into users (email, handle, display_name, email_verified_at) values ($1, $2, $3, now())
-		on conflict (handle) do nothing returning id`, email, handle, name).Scan(&id)
-	if errors.Is(err, core.ErrNotFound) {
+	err := r.DB.Tx(ctx, func(tx pg.DB) error {
+		var inv *string
+		if invite != "" {
+			i, err := invitespg.Claim(ctx, tx, invite)
+			if err != nil {
+				return err
+			}
+			inv = &i
+		}
+		err := tx.QueryRow(ctx, `insert into users (email, handle, display_name, email_verified_at, invite_id) values ($1, $2, $3, now(), $4)
+			on conflict (handle) do nothing returning id`, email, handle, name, inv).Scan(&id)
+		if errors.Is(err, core.ErrNotFound) {
+			return errHandleTaken // rolls back the invite use too
+		}
+		return err
+	})
+	if errors.Is(err, errHandleTaken) {
 		return "", false, nil
 	}
 	return id, err == nil, err

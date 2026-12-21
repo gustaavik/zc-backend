@@ -69,3 +69,12 @@ func TestSignupNeedsTerms(t *testing.T) {
 		t.Fatalf("want terms_required, got %v", err)
 	}
 }
+
+func TestSignupNeedsInvite(t *testing.T) {
+	s := &Service{InviteOnly: true}
+	_, err := s.Signup(context.Background(), Signup{Email: "a@example.dk", Password: "longenough1", Handle: "anna", DisplayName: "Anna",
+		AcceptTerms: true, Invite: " - "})
+	if e, ok := err.(*core.Error); !ok || e.Code != "invite_required" {
+		t.Fatalf("want invite_required, got %v", err)
+	}
+}

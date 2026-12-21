@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"zencial/internal/auth"
+	invitespg "zencial/internal/invites/postgres"
 	"zencial/internal/platform/pg"
 )
 
@@ -13,9 +14,19 @@ type Repo struct{ DB pg.DB }
 
 var _ auth.Repository = Repo{}
 
-func (r Repo) CreateUser(ctx context.Context, email, hash, handle, name, locale string) (id string, err error) {
-	err = r.DB.QueryRow(ctx, `insert into users (email, password_hash, handle, display_name, locale)
-		values ($1, $2, $3, $4, $5) returning id`, email, hash, handle, name, locale).Scan(&id)
+func (r Repo) CreateUser(ctx context.Context, email, hash, handle, name, locale, invite string) (id string, err error) {
+	err = r.DB.Tx(ctx, func(tx pg.DB) error {
+		var inv *string
+		if invite != "" {
+			i, err := invitespg.Claim(ctx, tx, invite)
+			if err != nil {
+				return err
+			}
+			inv = &i
+		}
+		return tx.QueryRow(ctx, `insert into users (email, password_hash, handle, display_name, locale, invite_id)
+			values ($1, $2, $3, $4, $5, $6) returning id`, email, hash, handle, name, locale, inv).Scan(&id)
+	})
 	return
 }
 

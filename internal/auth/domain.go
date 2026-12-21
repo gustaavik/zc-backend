@@ -15,10 +15,12 @@ const (
 type Signup struct {
 	Email, Password, Handle, DisplayName, Locale string
 	AcceptTerms                                  bool // the user confirmed they're 15+ and accept terms and privacy policy
+	Invite                                       string
 }
 
 type Repository interface {
-	CreateUser(ctx context.Context, email, hash, handle, name, locale string) (string, error)
+	// CreateUser uses up one signup on invite unless it is ""; core.Invalid("invite_invalid") when it can't be used.
+	CreateUser(ctx context.Context, email, hash, handle, name, locale, invite string) (string, error)
 	// UserByEmail returns core.ErrNotFound for unknown emails; hash is "" for social-only accounts.
 	UserByEmail(ctx context.Context, email string) (id, hash string, err error)
 	CreateSession(ctx context.Context, tokenHash []byte, userID string, exp time.Time) error

@@ -28,7 +28,7 @@ func (h *Handler) Routes(r chi.Router) {
 }
 
 func (h *Handler) start(w http.ResponseWriter, r *http.Request) error {
-	url, err := h.Svc.Start(r.Context(), chi.URLParam(r, "provider"), httpx.Me(r), r.URL.Query().Get("next"))
+	url, err := h.Svc.Start(r.Context(), chi.URLParam(r, "provider"), httpx.Me(r), r.URL.Query().Get("next"), r.URL.Query().Get("invite"))
 	if err != nil {
 		return err
 	}

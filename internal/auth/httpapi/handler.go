@@ -54,6 +54,9 @@ func (h *Handler) Routes(r chi.Router) {
 		r.With(httpx.Require).Post("/verify/resend", httpx.Handler(h.resend).ServeHTTP)
 	})
 	r.Post("/logout", httpx.Handler(h.logout).ServeHTTP)
+	r.Get("/signup", httpx.Handler(func(w http.ResponseWriter, r *http.Request) error {
+		return httpx.OK(w, map[string]bool{"invite_only": h.Svc.InviteOnly})
+	}).ServeHTTP)
 }
 
 func (h *Handler) loggedIn(w http.ResponseWriter, token string) error {
@@ -69,6 +72,7 @@ func (h *Handler) signup(w http.ResponseWriter, r *http.Request) error {
 		DisplayName string `json:"display_name"`
 		Locale      string `json:"locale"`
 		AcceptTerms bool   `json:"accept_terms"`
+		Invite      string `json:"invite"`
 	}
 	if err := httpx.Decode(w, r, &in); err != nil {
 		return err

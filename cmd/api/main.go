@@ -42,6 +42,9 @@ import (
 	"zencial/internal/gdpr"
 	gdprhttp "zencial/internal/gdpr/httpapi"
 	gdprpg "zencial/internal/gdpr/postgres"
+	"zencial/internal/invites"
+	invitehttp "zencial/internal/invites/httpapi"
+	invitepg "zencial/internal/invites/postgres"
 	"zencial/internal/marketplace"
 	markethttp "zencial/internal/marketplace/httpapi"
 	marketpg "zencial/internal/marketplace/postgres"
@@ -142,10 +145,11 @@ func run() error {
 	notifySvc := &notifications.Service{Repo: notificationpg.Repo{DB: db}, Live: notificationhttp.Live{Hub: hub}, Push: pushSvc}
 	var notify core.Notifier = notifySvc
 
-	authSvc := &auth.Service{Repo: authpg.Repo{DB: db}, BaseURL: baseURL,
+	inviteOnly := os.Getenv("INVITE_ONLY") == "true"
+	authSvc := &auth.Service{Repo: authpg.Repo{DB: db}, BaseURL: baseURL, InviteOnly: inviteOnly,
 		Mail: mail.SMTP{Addr: env("SMTP_ADDR", "localhost:2525"), User: os.Getenv("SMTP_USER"), Pass: os.Getenv("SMTP_PASS"),
 			From: env("MAIL_FROM", "Zencial <no-reply@zencial.net>")}}
-	oauthSvc := &oauth.Service{Repo: oauthpg.Repo{DB: db}, Sessions: authSvc, Providers: oidc.Discover(ctx, baseURL, []oidc.Config{
+	oauthSvc := &oauth.Service{Repo: oauthpg.Repo{DB: db}, Sessions: authSvc, InviteOnly: inviteOnly, Providers: oidc.Discover(ctx, baseURL, []oidc.Config{
 		{Name: "google", Issuer: "https://accounts.google.com", ClientID: os.Getenv("GOOGLE_CLIENT_ID"),
 			ClientSecret: os.Getenv("GOOGLE_CLIENT_SECRET"), Scopes: []string{"email", "profile"}},
 		// shortcut: APPLE_CLIENT_SECRET is a pre-signed JWT that expires after 6 months; sign it in-process if that gets annoying.
@@ -204,6 +208,7 @@ func run() error {
 			(&gdprhttp.Handler{Svc: &gdpr.Service{Repo: gdprpg.Repo{DB: db}, Blobs: blobs}, SecureCookie: secure}).Routes(r)
 			(&moderationhttp.Handler{Svc: &moderation.Service{Repo: moderationpg.Repo{DB: db}, Blobs: blobs,
 				Mail: authSvc.Mail, BaseURL: baseURL, Contact: env("LEGAL_EMAIL", "legal@zencial.net")}}).Routes(r)
+			(&invitehttp.Handler{Svc: &invites.Service{Repo: invitepg.Repo{DB: db}}}).Routes(r)
 			(&pushhttp.Handler{Svc: pushSvc}).Routes(r)
 			(&notificationhttp.Handler{Svc: notifySvc}).Routes(r)
 			r.Get("/search", (&searchhttp.Handler{Svc: &search.Service{People: userRepo, Posts: postRepo,

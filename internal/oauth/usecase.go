@@ -13,14 +13,16 @@ import (
 	"time"
 
 	"zencial/internal/core"
+	"zencial/internal/invites"
 )
 
 const mitid = "mitid"
 
 type Service struct {
-	Repo      Repository
-	Sessions  Sessions
-	Providers map[string]Provider // only the configured ones
+	Repo       Repository
+	Sessions   Sessions
+	Providers  map[string]Provider // only the configured ones
+	InviteOnly bool                // beta: a new account needs an invite code
 }
 
 func (s *Service) Names() []string {
@@ -49,7 +51,8 @@ func safeNext(n string) string {
 }
 
 // Start returns the provider URL to send the user to. me is "" for a login.
-func (s *Service) Start(ctx context.Context, name, me, next string) (string, error) {
+// invite is kept for the callback, in case the login turns out to be a signup.
+func (s *Service) Start(ctx context.Context, name, me, next, invite string) (string, error) {
 	p := s.Providers[name]
 	if p == nil {
 		return "", core.ErrNotFound
@@ -58,7 +61,7 @@ func (s *Service) Start(ctx context.Context, name, me, next string) (string, err
 		return "", core.ErrUnauthorized // MitID only verifies an existing account
 	}
 	st := State{State: random(24), Provider: name, Verifier: random(32), Nonce: random(24), Next: safeNext(next),
-		ExpiresAt: time.Now().Add(10 * time.Minute)}
+		Invite: invites.Normalize(invite), ExpiresAt: time.Now().Add(10 * time.Minute)}
 	if me != "" {
 		st.LinkUser = &me
 	}
@@ -101,7 +104,7 @@ func (s *Service) Callback(ctx context.Context, name string, in Callback) (Resul
 	if name == mitid {
 		return res, s.verify(ctx, c, st.LinkUser)
 	}
-	userID, err := s.findOrCreate(ctx, name, c, st.LinkUser)
+	userID, err := s.findOrCreate(ctx, name, c, st.LinkUser, st.Invite)
 	if err != nil {
 		return res, err
 	}
@@ -128,7 +131,7 @@ func (s *Service) verify(ctx context.Context, c Claims, user *string) error {
 
 // findOrCreate maps a provider identity to a user: existing link, explicit link,
 // same verified email, or a new account.
-func (s *Service) findOrCreate(ctx context.Context, provider string, c Claims, link *string) (string, error) {
+func (s *Service) findOrCreate(ctx context.Context, provider string, c Claims, link *string, invite string) (string, error) {
 	id, err := s.Repo.IdentityUser(ctx, provider, c.Subject)
 	if err == nil {
 		if link != nil && *link != id {
@@ -146,7 +149,7 @@ func (s *Service) findOrCreate(ctx context.Context, provider string, c Claims, l
 		var hasPassword bool
 		id, hasPassword, err = s.Repo.UserByEmail(ctx, c.Email)
 		if errors.Is(err, core.ErrNotFound) {
-			id, err = s.createUser(ctx, c)
+			id, err = s.createUser(ctx, c, invite)
 		}
 		if err != nil {
 			return "", err
@@ -165,7 +168,12 @@ func (s *Service) findOrCreate(ctx context.Context, provider string, c Claims, l
 var notHandle = regexp.MustCompile(`[^A-Za-z0-9_]`)
 
 // createUser picks a handle from the email's local part, adding a number if it's taken.
-func (s *Service) createUser(ctx context.Context, c Claims) (string, error) {
+func (s *Service) createUser(ctx context.Context, c Claims, invite string) (string, error) {
+	if !s.InviteOnly {
+		invite = ""
+	} else if invite == "" {
+		return "", core.Invalid("invite_required")
+	}
 	local, _, _ := strings.Cut(c.Email, "@")
 	base := notHandle.ReplaceAllString(local, "")
 	if len(base) < 3 {
@@ -186,7 +194,7 @@ func (s *Service) createUser(ctx context.Context, c Claims) (string, error) {
 		if i > 0 {
 			handle = fmt.Sprintf("%s_%d", base, time.Now().UnixNano()%10000)
 		}
-		id, ok, err := s.Repo.CreateUser(ctx, c.Email, handle, name)
+		id, ok, err := s.Repo.CreateUser(ctx, c.Email, handle, name, invite)
 		if err != nil || ok {
 			return id, err
 		}

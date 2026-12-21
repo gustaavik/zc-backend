@@ -15,12 +15,14 @@ import (
 	"unicode/utf8"
 
 	"zencial/internal/core"
+	"zencial/internal/invites"
 )
 
 type Service struct {
-	Repo    Repository
-	Mail    Mailer
-	BaseURL string
+	Repo       Repository
+	Mail       Mailer
+	BaseURL    string
+	InviteOnly bool // beta: a new account needs an invite code
 }
 
 var handleRe = regexp.MustCompile(`^[A-Za-z0-9_]{3,30}$`)
@@ -51,10 +53,16 @@ func (s *Service) Signup(ctx context.Context, in Signup) (token string, err erro
 	if !in.AcceptTerms {
 		return "", core.Invalid("terms_required")
 	}
+	invite := ""
+	if s.InviteOnly {
+		if invite = invites.Normalize(in.Invite); invite == "" {
+			return "", core.Invalid("invite_required")
+		}
+	}
 	if in.Locale != "en" {
 		in.Locale = "da"
 	}
-	id, err := s.Repo.CreateUser(ctx, in.Email, HashPassword(in.Password), in.Handle, in.DisplayName, in.Locale)
+	id, err := s.Repo.CreateUser(ctx, in.Email, HashPassword(in.Password), in.Handle, in.DisplayName, in.Locale, invite)
 	if err != nil {
 		return "", err // email or handle in use → conflict "taken"
 	}

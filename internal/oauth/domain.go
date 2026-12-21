@@ -16,6 +16,7 @@ type Claims struct {
 // State is what we remember between sending the user to the provider and their return.
 type State struct {
 	State, Provider, Verifier, Nonce, Next string
+	Invite                                 string  // beta invite code, used only if this creates an account
 	LinkUser                               *string // set when a logged-in user links or verifies
 	ExpiresAt                              time.Time
 }
@@ -38,8 +39,9 @@ type Repository interface {
 	MarkVerified(ctx context.Context, user string) error
 	// UserByEmail also says whether the account has a password.
 	UserByEmail(ctx context.Context, email string) (id string, hasPassword bool, err error)
-	// CreateUser returns ok false when the handle is taken.
-	CreateUser(ctx context.Context, email, handle, name string) (id string, ok bool, err error)
+	// CreateUser returns ok false when the handle is taken. It uses up one signup on invite unless it is "";
+	// core.Invalid("invite_invalid") when it can't be used.
+	CreateUser(ctx context.Context, email, handle, name, invite string) (id string, ok bool, err error)
 }
 
 // Sessions starts a logged-in session (the auth feature).
