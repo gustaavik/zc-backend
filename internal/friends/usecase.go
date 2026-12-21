@@ -11,8 +11,8 @@ type Service struct {
 	Notify core.Notifier
 }
 
-func (s *Service) Friends(ctx context.Context, userID string) ([]core.UserRef, error) {
-	return s.Repo.Friends(ctx, userID)
+func (s *Service) Friends(ctx context.Context, viewer, userID string) ([]core.UserRef, error) {
+	return s.Repo.Friends(ctx, viewer, userID)
 }
 
 func (s *Service) Requests(ctx context.Context, userID string) (Requests, error) {
@@ -31,6 +31,11 @@ func (s *Service) Add(ctx context.Context, me, them string) (string, error) {
 	if accepted {
 		s.Notify.Notify(ctx, them, me, "friend_accept", "user", me)
 		return "friends", nil
+	}
+	if ok, err := s.Repo.TakesRequests(ctx, me, them); err != nil {
+		return "", err
+	} else if !ok {
+		return "", core.Invalid("friend_requests_closed")
 	}
 	asked, err := s.Repo.Request(ctx, me, them)
 	if err != nil {

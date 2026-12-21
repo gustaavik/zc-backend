@@ -57,7 +57,7 @@ func (f *fake) Notify(_ context.Context, user, _, kind, _, _ string) {
 func newSvc() (*Service, *fake) {
 	f := &fake{metas: map[string]Meta{
 		"pub":     {AuthorID: "anna", Visible: true},
-		"private": {AuthorID: "anna", Visible: true, InPrivateCommunity: true},
+		"private": {AuthorID: "anna", Visible: true, Restricted: true},
 		"share":   {AuthorID: "bo", Visible: true, SharedPostID: ptr("pub")},
 	}, comments: map[string]CommentMeta{"top": {PostID: "pub", AuthorID: "bo"}, "reply": {PostID: "pub", AuthorID: "cy", ParentID: ptr("top")}}}
 	return &Service{Repo: f, Notify: f}, f

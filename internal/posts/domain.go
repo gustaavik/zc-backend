@@ -22,7 +22,7 @@ type Post struct {
 	Reactions            map[string]int
 	MyReaction           *string
 	CommentCount, Shares int
-	Shareable            bool // false inside private communities
+	Shareable            bool // false inside private communities and for non-public profile posts
 	Shared               *SharedPost
 }
 
@@ -57,7 +57,8 @@ type NewPost struct {
 type Meta struct {
 	AuthorID, TargetType, TargetID string
 	SharedPostID                   *string
-	Visible, InPrivateCommunity    bool
+	Visible                        bool
+	Restricted                     bool // can't be shared: private community, or a profile post not for everyone
 }
 
 type CommentMeta struct {

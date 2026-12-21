@@ -72,7 +72,7 @@ func (s *Service) Create(ctx context.Context, p NewPost) (Post, error) {
 		if err != nil {
 			return Post{}, err
 		}
-		if !m.Visible || m.InPrivateCommunity {
+		if !m.Visible || m.Restricted {
 			return Post{}, core.ErrForbidden
 		}
 		if m.SharedPostID != nil { // share the original, not the share

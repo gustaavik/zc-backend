@@ -14,7 +14,8 @@ type Account struct {
 	AvatarID, CoverID                                     *string
 	IsAdmin, Verified, HasPassword, EmailVerified         bool
 	Providers                                             []string // linked sign-in providers
-	UnreadNotifications, UnreadMessages                   int
+	Privacy
+	UnreadNotifications, UnreadMessages int
 }
 
 // Relation is the viewer's friendship with someone: self, friends, outgoing, incoming or none.
@@ -26,7 +27,15 @@ type Profile struct {
 	Verified                               bool
 	CreatedAt                              time.Time
 	Friendship                             Relation
-	FriendCount                            int
+	FriendCount                            int // 0 when the friends list is hidden
+	CanSeePosts, CanSeeFriends             bool
+	AcceptsRequests                        bool
+}
+
+// Privacy is who may see a user's profile posts, friends and location ("everyone", "friends", "only_me"),
+// and who may send them friend requests ("everyone", "friends_of_friends", "nobody").
+type Privacy struct {
+	PostsVisibility, FriendsVisibility, LocationVisibility, RequestsFrom string
 }
 
 type Match struct {
@@ -36,7 +45,8 @@ type Match struct {
 
 // Changes is a partial update; nil fields stay. An empty AvatarID/CoverID removes the image.
 type Changes struct {
-	DisplayName, Bio, Location, AvatarID, CoverID, Locale *string
+	DisplayName, Bio, Location, AvatarID, CoverID, Locale                *string
+	PostsVisibility, FriendsVisibility, LocationVisibility, RequestsFrom *string
 }
 
 type Repository interface {

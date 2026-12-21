@@ -36,6 +36,11 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) error {
 		AvatarID    *string `json:"avatar_id"`
 		CoverID     *string `json:"cover_id"`
 		Locale      *string `json:"locale"`
+		// privacy
+		PostsVisibility    *string `json:"posts_visibility"`
+		FriendsVisibility  *string `json:"friends_visibility"`
+		LocationVisibility *string `json:"location_visibility"`
+		RequestsFrom       *string `json:"requests_from"`
 	}
 	if err := httpx.Decode(w, r, &in); err != nil {
 		return err
@@ -53,7 +58,7 @@ func (h *Handler) profile(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	return httpx.OK(w, profile{p.ID, p.Handle, p.DisplayName, p.Bio, p.Location, p.AvatarID, p.CoverID, p.Verified, p.CreatedAt,
-		string(p.Friendship), p.FriendCount})
+		string(p.Friendship), p.FriendCount, p.CanSeePosts, p.CanSeeFriends, p.AcceptsRequests})
 }
 
 func (h *Handler) search(w http.ResponseWriter, r *http.Request) error {
@@ -81,6 +86,10 @@ type account struct {
 	Providers           []string `json:"providers"`
 	UnreadNotifications int      `json:"unread_notifications"`
 	UnreadMessages      int      `json:"unread_messages"`
+	PostsVisibility     string   `json:"posts_visibility"`
+	FriendsVisibility   string   `json:"friends_visibility"`
+	LocationVisibility  string   `json:"location_visibility"`
+	RequestsFrom        string   `json:"requests_from"`
 }
 
 func accountOf(a users.Account) account {
@@ -89,21 +98,25 @@ func accountOf(a users.Account) account {
 		providers = []string{}
 	}
 	return account{a.ID, a.Email, a.Handle, a.DisplayName, a.Bio, a.Location, a.AvatarID, a.CoverID, a.Locale,
-		a.IsAdmin, a.Verified, a.HasPassword, a.EmailVerified, providers, a.UnreadNotifications, a.UnreadMessages}
+		a.IsAdmin, a.Verified, a.HasPassword, a.EmailVerified, providers, a.UnreadNotifications, a.UnreadMessages,
+		a.PostsVisibility, a.FriendsVisibility, a.LocationVisibility, a.RequestsFrom}
 }
 
 type profile struct {
-	ID          string    `json:"id"`
-	Handle      string    `json:"handle"`
-	DisplayName string    `json:"display_name"`
-	Bio         string    `json:"bio"`
-	Location    string    `json:"location"`
-	AvatarID    *string   `json:"avatar_id"`
-	CoverID     *string   `json:"cover_id"`
-	Verified    bool      `json:"verified"`
-	CreatedAt   time.Time `json:"created_at"`
-	Friendship  string    `json:"friendship"`
-	FriendCount int       `json:"friend_count"`
+	ID              string    `json:"id"`
+	Handle          string    `json:"handle"`
+	DisplayName     string    `json:"display_name"`
+	Bio             string    `json:"bio"`
+	Location        string    `json:"location"`
+	AvatarID        *string   `json:"avatar_id"`
+	CoverID         *string   `json:"cover_id"`
+	Verified        bool      `json:"verified"`
+	CreatedAt       time.Time `json:"created_at"`
+	Friendship      string    `json:"friendship"`
+	FriendCount     int       `json:"friend_count"`
+	CanSeePosts     bool      `json:"can_see_posts"`
+	CanSeeFriends   bool      `json:"can_see_friends"`
+	AcceptsRequests bool      `json:"accepts_requests"`
 }
 
 type match struct {

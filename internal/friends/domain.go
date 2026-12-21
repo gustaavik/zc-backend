@@ -10,7 +10,10 @@ import (
 type Requests struct{ Incoming, Outgoing []core.UserRef }
 
 type Repository interface {
-	Friends(ctx context.Context, userID string) ([]core.UserRef, error)
+	// Friends lists userID's friends, or none if their friends_visibility hides them from viewer.
+	Friends(ctx context.Context, viewer, userID string) ([]core.UserRef, error)
+	// TakesRequests is false when userID's requests_from doesn't let from ask them.
+	TakesRequests(ctx context.Context, from, userID string) (bool, error)
 	Requests(ctx context.Context, userID string) (Requests, error)
 	// Accept turns them→me's pending request into a friendship; false if there was none.
 	Accept(ctx context.Context, me, them string) (bool, error)

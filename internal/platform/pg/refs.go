@@ -56,3 +56,21 @@ func Media(ctx context.Context, d DB, jt, fk string, owners []string) (map[strin
 	}
 	return out, nil
 }
+
+// TakesRequests is true when owner's requests_from (users aliased o) lets viewer send them a friend request:
+// 'everyone', or 'friends_of_friends' when the two share a friend.
+func TakesRequests(o, viewer string) string {
+	return `(` + o + `.requests_from = 'everyone' or (` + o + `.requests_from = 'friends_of_friends' and exists (
+		select 1 from friendships a join friendships b on b.status = 'accepted'
+			and (case when a.requester_id = ` + o + `.id then a.addressee_id else a.requester_id end) in (b.requester_id, b.addressee_id)
+		where a.status = 'accepted' and ` + o + `.id in (a.requester_id, a.addressee_id) and ` + viewer + ` in (b.requester_id, b.addressee_id)
+			and ` + viewer + ` <> ` + o + `.id)))`
+}
+
+// CanView is true when viewer may see what owner shared with audience: a column or literal holding
+// 'everyone', 'friends' or 'only_me' (users.posts_visibility and the like).
+func CanView(audience, owner, viewer string) string {
+	return `(` + owner + ` = ` + viewer + ` or ` + audience + ` = 'everyone' or (` + audience + ` = 'friends' and exists (
+		select 1 from friendships f where f.status = 'accepted' and ((f.requester_id = ` + viewer + ` and f.addressee_id = ` + owner + `)
+			or (f.requester_id = ` + owner + ` and f.addressee_id = ` + viewer + `)))))`
+}

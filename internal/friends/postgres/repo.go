@@ -15,10 +15,17 @@ var _ friends.Repository = Repo{}
 
 func scanUser(r pg.Row) (u core.UserRef, err error) { return u, r.Scan(pg.UserDest(&u)...) }
 
-func (r Repo) Friends(ctx context.Context, userID string) ([]core.UserRef, error) {
+func (r Repo) Friends(ctx context.Context, viewer, userID string) ([]core.UserRef, error) {
 	return pg.List(ctx, r.DB, scanUser, `select `+pg.UserCols("u")+` from friendships f
 		join users u on u.id = case when f.requester_id = $1 then f.addressee_id else f.requester_id end
-		where f.status = 'accepted' and $1 in (f.requester_id, f.addressee_id) order by u.display_name`, userID)
+		join users o on o.id = $1
+		where f.status = 'accepted' and $1 in (f.requester_id, f.addressee_id)
+		and `+pg.CanView("o.friends_visibility", "o.id", "$2")+` order by u.display_name`, userID, viewer)
+}
+
+func (r Repo) TakesRequests(ctx context.Context, from, userID string) (ok bool, err error) {
+	err = r.DB.QueryRow(ctx, `select `+pg.TakesRequests("o", "$1")+` from users o where o.id = $2`, from, userID).Scan(&ok)
+	return
 }
 
 func (r Repo) Requests(ctx context.Context, userID string) (q friends.Requests, err error) {

@@ -20,7 +20,7 @@ func (h *Handler) Routes(r chi.Router) {
 }
 
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) error {
-	us, err := h.Svc.Friends(r.Context(), chi.URLParam(r, "id"))
+	us, err := h.Svc.Friends(r.Context(), httpx.Me(r), chi.URLParam(r, "id"))
 	if err != nil {
 		return err
 	}

@@ -25,6 +25,14 @@ func (s *Service) Update(ctx context.Context, id string, c Changes) (Account, er
 	if c.Locale != nil && *c.Locale != "da" && *c.Locale != "en" {
 		return Account{}, core.Invalid("locale_invalid")
 	}
+	for _, v := range []*string{c.PostsVisibility, c.FriendsVisibility, c.LocationVisibility} {
+		if v != nil && *v != "everyone" && *v != "friends" && *v != "only_me" {
+			return Account{}, core.Invalid("privacy_invalid")
+		}
+	}
+	if c.RequestsFrom != nil && *c.RequestsFrom != "everyone" && *c.RequestsFrom != "friends_of_friends" && *c.RequestsFrom != "nobody" {
+		return Account{}, core.Invalid("privacy_invalid")
+	}
 	if err := s.Repo.Update(ctx, id, c); err != nil {
 		return Account{}, err
 	}

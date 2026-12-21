@@ -14,14 +14,28 @@ type Repo struct{ DB pg.DB }
 
 var _ posts.Repository = Repo{}
 
-// postCommunity is the community a post p lives in, directly or through its event.
-const postCommunity = `(case p.target_type when 'community' then p.target_id
-	when 'event' then (select e.community_id from events e where e.id = p.target_id) end)`
+// postCommunityOf is the community a post (alias p) lives in, directly or through its event.
+func postCommunityOf(p string) string {
+	return `(case ` + p + `.target_type when 'community' then ` + p + `.target_id
+	when 'event' then (select e.community_id from events e where e.id = ` + p + `.target_id) end)`
+}
 
-// canSee is true when viewer ($1) may read post p: everything except posts in
-// private communities (or their events) they are not an active member of.
-const canSee = `not exists (select 1 from communities c where c.id = ` + postCommunity + ` and c.visibility = 'private'
-	and not exists (select 1 from community_members cm where cm.community_id = c.id and cm.user_id = $1 and cm.status = 'active'))`
+// canSeeOf is true when viewer ($1) may read post p: not in a private community (or its events)
+// they are not an active member of, and, for profile posts, allowed by the author's posts_visibility.
+func canSeeOf(p string) string {
+	return `not exists (select 1 from communities c where c.id = ` + postCommunityOf(p) + ` and c.visibility = 'private'
+	and not exists (select 1 from community_members cm where cm.community_id = c.id and cm.user_id = $1 and cm.status = 'active'))
+	and (` + p + `.target_type <> 'profile' or exists (select 1 from users a where a.id = ` + p + `.author_id
+		and ` + pg.CanView("a.posts_visibility", "a.id", "$1") + `))`
+}
+
+var (
+	postCommunity = postCommunityOf("p")
+	canSee        = canSeeOf("p")
+	// restricted posts can't be shared: private-community posts and profile posts not meant for everyone.
+	restricted = `(exists (select 1 from communities c where c.id = ` + postCommunity + ` and c.visibility = 'private')
+	or (p.target_type = 'profile' and (select a.posts_visibility from users a where a.id = p.author_id) <> 'everyone'))`
+)
 
 // friendIDs lists the viewer's ($1) accepted friends.
 const friendIDs = `(select case when f.requester_id = $1 then f.addressee_id else f.requester_id end
@@ -33,13 +47,13 @@ var selectPost = `select p.id, p.body, p.created_at, p.edited_at, p.target_type,
 	(select kind from reactions r where r.subject_type = 'post' and r.subject_id = p.id and r.user_id = $1),
 	(select count(*) from comments cc where cc.post_id = p.id and cc.deleted_at is null),
 	(select count(*) from posts s where s.shared_post_id = p.id and s.deleted_at is null),
-	not exists (select 1 from communities c where c.id = ` + postCommunity + ` and c.visibility = 'private'),
+	not ` + restricted + `,
 	sp.id, sp.body, sp.created_at, ` + pg.UserCols("su") + `
 	from posts p join users u on u.id = p.author_id
 	left join communities tc on p.target_type = 'community' and tc.id = p.target_id
 	left join events te on p.target_type = 'event' and te.id = p.target_id
 	left join users tu on p.target_type = 'profile' and tu.id = p.target_id
-	left join posts sp on sp.id = p.shared_post_id and sp.deleted_at is null
+	left join posts sp on sp.id = p.shared_post_id and sp.deleted_at is null and ` + canSeeOf("sp") + `
 	left join users su on su.id = sp.author_id`
 
 func scanPost(r pg.Row) (posts.Post, error) {
@@ -118,7 +132,7 @@ func counts(ctx context.Context, db pg.DB, stype string, ids []string) (map[stri
 	return out, nil
 }
 
-const feedWhere = ` where p.deleted_at is null and (p.author_id = $1 or p.author_id in ` + friendIDs + `
+var feedWhere = ` where p.deleted_at is null and (p.author_id = $1 or p.author_id in ` + friendIDs + `
 	or (p.target_type = 'community' and p.target_id in
 		(select community_id from community_members where user_id = $1 and status = 'active')))
 	and ` + canSee
@@ -166,9 +180,9 @@ func (r Repo) Get(ctx context.Context, viewer, id string) (posts.Post, error) {
 func (r Repo) Meta(ctx context.Context, viewer, id string) (m posts.Meta, err error) {
 	err = r.DB.QueryRow(ctx, `select p.author_id, p.target_type, p.target_id, p.shared_post_id,
 		p.deleted_at is null and `+canSee+`,
-		exists (select 1 from communities c where c.id = `+postCommunity+` and c.visibility = 'private')
+		`+restricted+`
 		from posts p where p.id = $2`, viewer, id).
-		Scan(&m.AuthorID, &m.TargetType, &m.TargetID, &m.SharedPostID, &m.Visible, &m.InPrivateCommunity)
+		Scan(&m.AuthorID, &m.TargetType, &m.TargetID, &m.SharedPostID, &m.Visible, &m.Restricted)
 	return
 }
 
