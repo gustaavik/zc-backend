@@ -10,7 +10,6 @@ import (
 
 type Event struct {
 	ID, Title, Description, Location string
-	Visibility                       string // public or invite_only
 	StartsAt                         time.Time
 	EndsAt                           *time.Time
 	CoverID                          *string
@@ -32,7 +31,6 @@ type Fields struct {
 	Title, Description, Location *string
 	StartsAt, EndsAt             *time.Time
 	CoverID, CommunityID         *string
-	Visibility                   *string
 }
 
 type ListQuery struct {
@@ -56,10 +54,4 @@ type Repository interface {
 	SetRSVP(ctx context.Context, id, user, status string) error
 	ClearRSVP(ctx context.Context, id, user string) error
 	Attendees(ctx context.Context, viewer, id string) ([]Attendee, error)
-	// Invite adds the community's active members (community events) or the host's friends among users,
-	// and returns those newly invited.
-	Invite(ctx context.Context, id, host string, users []string) ([]string, error)
-	// Uninvite also clears the user's RSVP.
-	Uninvite(ctx context.Context, id, user string) error
-	Invites(ctx context.Context, id string) ([]core.UserRef, error)
 }

@@ -4,7 +4,6 @@ package postgres
 import (
 	"context"
 
-	"zencial/internal/core"
 	"zencial/internal/events"
 	"zencial/internal/platform/pg"
 )
@@ -13,7 +12,7 @@ type Repo struct{ DB pg.DB }
 
 var _ events.Repository = Repo{}
 
-var selectEvent = `select e.id, e.title, e.description, e.location, e.starts_at, e.ends_at, e.cover_id, e.visibility, ` + pg.UserCols("u") + `,
+var selectEvent = `select e.id, e.title, e.description, e.location, e.starts_at, e.ends_at, e.cover_id, ` + pg.UserCols("u") + `,
 	c.slug, c.name,
 	(select count(*) from event_rsvps r where r.event_id = e.id and r.status = 'going'),
 	(select count(*) from event_rsvps r where r.event_id = e.id and r.status = 'interested'),
@@ -22,18 +21,16 @@ var selectEvent = `select e.id, e.title, e.description, e.location, e.starts_at,
 
 func scan(r pg.Row) (e events.Event, err error) {
 	var slug, name *string
-	dest := append([]any{&e.ID, &e.Title, &e.Description, &e.Location, &e.StartsAt, &e.EndsAt, &e.CoverID, &e.Visibility}, pg.UserDest(&e.Host)...)
+	dest := append([]any{&e.ID, &e.Title, &e.Description, &e.Location, &e.StartsAt, &e.EndsAt, &e.CoverID}, pg.UserDest(&e.Host)...)
 	if err = r.Scan(append(dest, &slug, &name, &e.Going, &e.Interested, &e.MyRSVP)...); err == nil && slug != nil {
 		e.Community = &events.CommunityRef{Slug: *slug, Name: *name}
 	}
 	return
 }
 
-// canSee hides events of private communities from non-members, and invite-only events from anyone
-// not hosting, invited or RSVP'd ($1 is the viewer).
-var canSee = `(e.community_id is null or exists (select 1 from communities c where c.id = e.community_id and
-	(c.visibility = 'public' or exists (select 1 from community_members m where m.community_id = c.id and m.user_id = $1 and m.status = 'active'))))
-	and ` + pg.EventGuest("e", "$1")
+// canSee hides events of private communities from non-members ($1 is the viewer).
+const canSee = `(e.community_id is null or exists (select 1 from communities c where c.id = e.community_id and
+	(c.visibility = 'public' or exists (select 1 from community_members m where m.community_id = c.id and m.user_id = $1 and m.status = 'active'))))`
 
 func (r Repo) List(ctx context.Context, viewer string, q events.ListQuery) ([]events.Event, error) {
 	where, order := ` and coalesce(e.ends_at, e.starts_at) >= now()`, `e.starts_at`
@@ -84,10 +81,10 @@ func (r Repo) IsAdmin(ctx context.Context, user string) (ok bool, err error) {
 func (r Repo) Create(ctx context.Context, host string, f events.Fields) (id string, err error) {
 	err = r.DB.Tx(ctx, func(tx pg.DB) error {
 		// The cover must be the host's own image.
-		if err := tx.QueryRow(ctx, `insert into events (host_id, community_id, title, description, location, starts_at, ends_at, cover_id, visibility)
+		if err := tx.QueryRow(ctx, `insert into events (host_id, community_id, title, description, location, starts_at, ends_at, cover_id)
 			values ($1, $2, $3, coalesce($4, ''), coalesce($5, ''), $6, $7,
-				(select m.id from media m where m.id = $8::uuid and m.owner_id = $1 and m.kind = 'image'), coalesce($9, 'public'))
-			returning id`, host, f.CommunityID, f.Title, f.Description, f.Location, f.StartsAt, f.EndsAt, f.CoverID, f.Visibility).Scan(&id); err != nil {
+				(select m.id from media m where m.id = $8::uuid and m.owner_id = $1 and m.kind = 'image'))
+			returning id`, host, f.CommunityID, f.Title, f.Description, f.Location, f.StartsAt, f.EndsAt, f.CoverID).Scan(&id); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, `insert into event_rsvps (event_id, user_id, status) values ($1, $2, 'going')`, id, host)
@@ -100,40 +97,9 @@ func (r Repo) Update(ctx context.Context, id, host string, f events.Fields) erro
 	_, err := r.DB.Exec(ctx, `update events set title = coalesce($3, title), description = coalesce($4, description),
 		location = coalesce($5, location), starts_at = coalesce($6, starts_at), ends_at = coalesce($7, ends_at),
 		cover_id = case when $8::text is null then cover_id when $8 = '' then null
-			else (select m.id from media m where m.id = $8::uuid and m.owner_id = $1 and m.kind = 'image') end,
-		visibility = coalesce($9, visibility)
-		where id = $2`, host, id, f.Title, f.Description, f.Location, f.StartsAt, f.EndsAt, f.CoverID, f.Visibility)
+			else (select m.id from media m where m.id = $8::uuid and m.owner_id = $1 and m.kind = 'image') end
+		where id = $2`, host, id, f.Title, f.Description, f.Location, f.StartsAt, f.EndsAt, f.CoverID)
 	return err
-}
-
-// Invite adds those among users who may be invited (the community's active members for a community
-// event, else the host's friends); it returns those newly invited.
-func (r Repo) Invite(ctx context.Context, id, host string, users []string) ([]string, error) {
-	return pg.List(ctx, r.DB, func(row pg.Row) (u string, err error) { return u, row.Scan(&u) },
-		`insert into event_invites (event_id, user_id, invited_by)
-		select $1, u, $2 from unnest($3::uuid[]) u join events e on e.id = $1
-		where u <> $2 and case when e.community_id is null
-			then exists (select 1 from friendships f where f.status = 'accepted'
-				and ((f.requester_id = $2 and f.addressee_id = u) or (f.requester_id = u and f.addressee_id = $2)))
-			else exists (select 1 from community_members cm where cm.community_id = e.community_id and cm.user_id = u and cm.status = 'active') end
-		on conflict do nothing returning user_id`, id, host, users)
-}
-
-// Uninvite removes the invite and the user's RSVP, so they lose access to an invite-only event.
-func (r Repo) Uninvite(ctx context.Context, id, user string) error {
-	return r.DB.Tx(ctx, func(tx pg.DB) error {
-		if _, err := tx.Exec(ctx, `delete from event_invites where event_id = $1 and user_id = $2`, id, user); err != nil {
-			return err
-		}
-		_, err := tx.Exec(ctx, `delete from event_rsvps where event_id = $1 and user_id = $2`, id, user)
-		return err
-	})
-}
-
-func (r Repo) Invites(ctx context.Context, id string) ([]core.UserRef, error) {
-	return pg.List(ctx, r.DB, func(row pg.Row) (u core.UserRef, err error) { return u, row.Scan(pg.UserDest(&u)...) },
-		`select `+pg.UserCols("u")+` from event_invites i join users u on u.id = i.user_id
-		where i.event_id = $1 order by i.created_at`, id)
 }
 
 func (r Repo) Delete(ctx context.Context, id string) error {

@@ -7,14 +7,7 @@ import (
 	"zencial/internal/core"
 )
 
-type Service struct {
-	Repo   Repository
-	Notify core.Notifier
-}
-
-const maxInvites = 50
-
-func validVisibility(v *string) bool { return v == nil || *v == "public" || *v == "invite_only" }
+type Service struct{ Repo Repository }
 
 func (s *Service) List(ctx context.Context, viewer string, q ListQuery) ([]Event, error) {
 	return s.Repo.List(ctx, viewer, q)
@@ -28,12 +21,6 @@ func (s *Service) Get(ctx context.Context, viewer, id string) (Event, error) {
 func (s *Service) Create(ctx context.Context, host string, f Fields) (Event, error) {
 	if f.Title == nil || strings.TrimSpace(*f.Title) == "" || f.StartsAt == nil {
 		return Event{}, core.Invalid("event_invalid")
-	}
-	if !validVisibility(f.Visibility) {
-		return Event{}, core.Invalid("event_visibility_invalid")
-	}
-	if f.EndsAt != nil && f.EndsAt.Before(*f.StartsAt) {
-		return Event{}, core.Invalid("event_end_before_start")
 	}
 	title := strings.TrimSpace(*f.Title)
 	f.Title = &title
@@ -61,13 +48,6 @@ func (s *Service) Update(ctx context.Context, user, id string, f Fields) (Event,
 	}
 	if host != user {
 		return Event{}, core.ErrForbidden
-	}
-	if !validVisibility(f.Visibility) {
-		return Event{}, core.Invalid("event_visibility_invalid")
-	}
-	// Only checkable when both come in (the edit form sends both); otherwise the table's check still holds.
-	if f.EndsAt != nil && f.StartsAt != nil && f.EndsAt.Before(*f.StartsAt) {
-		return Event{}, core.Invalid("event_end_before_start")
 	}
 	if err := s.Repo.Update(ctx, id, user, f); err != nil {
 		return Event{}, err
@@ -115,53 +95,4 @@ func (s *Service) Unrsvp(ctx context.Context, user, id string) (Event, error) {
 
 func (s *Service) Attendees(ctx context.Context, viewer, id string) ([]Attendee, error) {
 	return s.Repo.Attendees(ctx, viewer, id)
-}
-
-// mustHost returns ErrForbidden unless user hosts event id.
-func (s *Service) mustHost(ctx context.Context, user, id string) error {
-	host, err := s.Repo.HostID(ctx, id)
-	if err != nil {
-		return err
-	}
-	if host != user {
-		return core.ErrForbidden
-	}
-	return nil
-}
-
-// Invite is for the host. It reaches the community's members for a community event, else the host's
-// friends, so invitees can always open the event. Each new invitee is notified.
-func (s *Service) Invite(ctx context.Context, host, id string, users []string) ([]core.UserRef, error) {
-	if len(users) == 0 || len(users) > maxInvites {
-		return nil, core.Invalid("invite_count")
-	}
-	if err := s.mustHost(ctx, host, id); err != nil {
-		return nil, err
-	}
-	added, err := s.Repo.Invite(ctx, id, host, users)
-	if err != nil {
-		return nil, err
-	}
-	for _, u := range added {
-		s.Notify.Notify(ctx, u, host, "event_invite", "event", id)
-	}
-	return s.Repo.Invites(ctx, id)
-}
-
-func (s *Service) Uninvite(ctx context.Context, host, id, user string) error {
-	if err := s.mustHost(ctx, host, id); err != nil {
-		return err
-	}
-	if user == host {
-		return core.Invalid("invalid")
-	}
-	return s.Repo.Uninvite(ctx, id, user)
-}
-
-// Invites lists who is invited; only the host sees it.
-func (s *Service) Invites(ctx context.Context, host, id string) ([]core.UserRef, error) {
-	if err := s.mustHost(ctx, host, id); err != nil {
-		return nil, err
-	}
-	return s.Repo.Invites(ctx, id)
 }

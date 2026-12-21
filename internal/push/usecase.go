@@ -49,12 +49,10 @@ func (s *Service) Unsubscribe(ctx context.Context, user, endpoint string) error 
 var texts = map[string]map[string]string{
 	"da": {"comment": "%s kommenterede dit opslag", "reply": "%s svarede på din kommentar", "mention": "%s nævnte dig i en kommentar", "reaction": "%s reagerede på dit opslag",
 		"share": "%s delte dit opslag", "friend_request": "%s vil gerne være venner", "friend_accept": "%s accepterede din venneanmodning",
-		"message": "Ny besked fra %s", "order": "Nyt i en handel med %s",
-		"event_invite": "%s inviterede dig til et arrangement"},
+		"message": "Ny besked fra %s", "order": "Nyt i en handel med %s"},
 	"en": {"comment": "%s commented on your post", "reply": "%s replied to your comment", "mention": "%s mentioned you in a comment", "reaction": "%s reacted to your post",
 		"share": "%s shared your post", "friend_request": "%s sent you a friend request", "friend_accept": "%s accepted your friend request",
-		"message": "New message from %s", "order": "Update on a sale with %s",
-		"event_invite": "%s invited you to an event"},
+		"message": "New message from %s", "order": "Update on a sale with %s"},
 }
 
 // Push sends to every device of an offline user, in their language. Expired subscriptions are removed.
