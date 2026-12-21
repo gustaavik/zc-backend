@@ -1,5 +1,5 @@
-# On a published release: build the image, push it to ghcr.io, and roll it out to the k3s cluster over Tailscale.
-# Secrets: TS_OAUTH_CLIENT_ID, TS_OAUTH_SECRET (Tailscale OAuth client, tag:ci), KUBECONFIG (the zencial-deployer one).
+# On a published release: build the image, push it to ghcr.io, and ask the private deploy repo to roll it out.
+# Secret: DISPATCH_TOKEN (fine-grained PAT, Contents read/write on the deploy repo only).
 name: release
 on:
   release:
@@ -7,7 +7,7 @@ on:
 permissions:
   contents: read
   packages: write
-concurrency: deploy-api
+concurrency: release-api
 jobs:
   release:
     runs-on: ubuntu-latest
@@ -25,16 +25,7 @@ jobs:
           context: .
           push: true
           tags: ${{ env.IMAGE }}
-      - uses: tailscale/github-action@v3
-        with:
-          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
-          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
-          tags: tag:ci
       - name: Roll out
-        run: |
-          echo "$KUBECONFIG_DATA" > "$RUNNER_TEMP/kubeconfig"
-          export KUBECONFIG="$RUNNER_TEMP/kubeconfig"
-          kubectl -n zencial set image deploy/api api="$IMAGE"
-          kubectl -n zencial rollout status deploy/api --timeout=5m
+        run: gh api repos/gustaavik/zc-deploy/dispatches -f event_type=rollout -f "client_payload[app]=api" -f "client_payload[image]=$IMAGE"
         env:
-          KUBECONFIG_DATA: ${{ secrets.KUBECONFIG }}
+          GH_TOKEN: ${{ secrets.DISPATCH_TOKEN }}

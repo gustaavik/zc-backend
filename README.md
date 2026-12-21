@@ -51,40 +51,9 @@ Rules of thumb:
 - Live events (WebSocket) are rendered by the `httpapi` packages too (`messages/httpapi.Live`, `notifications/httpapi.Live`).
 - The GDPR export is the one place the database shapes the output on purpose: it is a dump of the user's own rows.
 
-## Deploy (zencial.net on k3s)
+## Deploy
 
-Production is a single-node k3s cluster; the manifests are in `../deploy/k8s/` (Kustomize) and one script deploys:
-
-```sh
-SSH_OPTS="-i ~/.ssh/<key>" ../deploy/deploy.sh root@<server>   # DOMAIN=… to serve another hostname
-```
-
-It builds both images locally with podman, streams them into k3s over SSH (no registry), applies the manifests with
-the build's tag and waits for the rollouts. The API migrates the database on start.
-
-Browsers only talk to `zencial.net` (proxied by Cloudflare): k3s's Traefik routes `/api/*` (WebSocket included) to
-this service and everything else to the SvelteKit server, and gets the certificate from Let's Encrypt over HTTP-01.
-Postgres and S3 have no ingress. The API runs as one replica (see Known limits).
-
-Before going live:
-
-- Server: install k3s, then create `~/zencial-k8s/secrets.env` from `../deploy/k8s/secrets.env.example`. It holds
-  every secret; the deploy turns it into a Kubernetes Secret. Never commit it.
-- Postgres: `POSTGRES_ADMIN_PASSWORD` is the superuser `postgres` (admin work only), `POSTGRES_PASSWORD` the role
-  `zencial` the API uses (owns its database, no superuser). `deploy/initdb/` creates that role, and only runs when the
-  Postgres volume is empty. `../deploy/k8s/10-app-role.sh` is a copy of it, because Kustomize only reads its own folder.
-- SMTP: `SMTP_ADDR` needs the port, `host:587` (STARTTLS; implicit TLS on 465 isn't supported).
-- `api vapid` prints a Web Push key pair. Set both, or push subscriptions break on every restart.
-- Stripe: create the webhook endpoint `https://zencial.net/api/payments/webhook` with **API version matching stripe-go v86**
-  (`stripe.APIVersion`), events `checkout.session.completed`, `checkout.session.expired`, `account.updated`, `charge.refunded`.
-  Enable MobilePay and cards in the Stripe dashboard. Payments are off when `STRIPE_SECRET_KEY` is empty.
-- Google/Apple: redirect URI `https://zencial.net/api/auth/oauth/{google|apple}/callback`. `APPLE_CLIENT_SECRET` is a signed JWT that expires after 6 months.
-- MitID: any OIDC broker (Idura/Criipto, Signicat). Set `MITID_ISSUER`, client id and secret; redirect URI `…/api/auth/oauth/mitid/callback`.
-- Cloudflare must pass plain HTTP through to the server (no "Always Use HTTPS"), or certificate renewals fail.
-
-Operating it: use the server's kubeconfig (`/etc/rancher/k3s/k3s.yaml`, with the server address changed) with
-`kubectl` or Headlamp. Logs: `kubectl -n zencial logs deploy/api`. SQL: `kubectl -n zencial exec postgres-0 -- psql
--U postgres -d zencial`. A CronJob dumps the database nightly to the `postgres-backup` volume (14 days, same disk).
+Production deploy config (k3s manifests, secrets, rollout) lives in a private repo.
 
 Known limits (search `shortcut:` in the code): the WebSocket hub and login rate limiter are in-process, so run one API replica,
 or move them to Postgres LISTEN/NOTIFY and a shared store first.
