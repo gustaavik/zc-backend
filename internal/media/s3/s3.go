@@ -1,4 +1,4 @@
-// Package s3 implements media.Blobs on S3-compatible storage (RustFS locally, SeaweedFS in production).
+// Package s3 implements media.Blobs on S3-compatible storage (RustFS locally, Backblaze B2 in production).
 package s3
 
 import (
