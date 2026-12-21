@@ -74,11 +74,3 @@ func CanView(audience, owner, viewer string) string {
 		select 1 from friendships f where f.status = 'accepted' and ((f.requester_id = ` + viewer + ` and f.addressee_id = ` + owner + `)
 			or (f.requester_id = ` + owner + ` and f.addressee_id = ` + viewer + `)))))`
 }
-
-// EventGuest is true when viewer may see event e (an alias of events) as far as its own visibility goes:
-// it's public, or viewer hosts it, is invited or has RSVP'd. Community access is checked separately.
-func EventGuest(e, viewer string) string {
-	return `(` + e + `.visibility = 'public' or ` + e + `.host_id = ` + viewer + `
-		or exists (select 1 from event_invites i where i.event_id = ` + e + `.id and i.user_id = ` + viewer + `)
-		or exists (select 1 from event_rsvps r where r.event_id = ` + e + `.id and r.user_id = ` + viewer + `))`
-}

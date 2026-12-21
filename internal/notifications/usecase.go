@@ -29,8 +29,6 @@ func (s *Service) Notify(ctx context.Context, userID, actorID, kind, subjectType
 			url = "/p/" + subjectID
 		case "order":
 			url = "/marketplace/orders/" + subjectID
-		case "event":
-			url = "/events/" + subjectID
 		}
 		go s.Push.Push(context.WithoutCancel(ctx), userID, kind, actorName, url)
 	}
