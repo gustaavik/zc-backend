@@ -38,10 +38,11 @@ var (
 	postCommunity = postCommunityOf("p")
 	canSee        = canSeeOf("p")
 	// restricted posts can't be shared: private-community posts, profile posts not meant for everyone
-	// and posts in invite-only events.
+	// posts in invite-only events, and listing posts (a share couldn't show the listing).
 	restricted = `(exists (select 1 from communities c where c.id = ` + postCommunity + ` and c.visibility = 'private')
 	or (p.target_type = 'profile' and (select a.posts_visibility from users a where a.id = p.author_id) <> 'everyone')
-	or (p.target_type = 'event' and (select ev.visibility from events ev where ev.id = p.target_id) = 'invite_only'))`
+	or (p.target_type = 'event' and (select ev.visibility from events ev where ev.id = p.target_id) = 'invite_only')
+	or p.listing_id is not null)`
 )
 
 // friendIDs lists the viewer's ($1) accepted friends.
@@ -55,23 +56,29 @@ var selectPost = `select p.id, p.body, p.created_at, p.edited_at, p.target_type,
 	(select count(*) from comments cc where cc.post_id = p.id and cc.deleted_at is null),
 	(select count(*) from posts s where s.shared_post_id = p.id and s.deleted_at is null),
 	not ` + restricted + `,
-	sp.id, sp.body, sp.created_at, ` + pg.UserCols("su") + `
+	sp.id, sp.body, sp.created_at, ` + pg.UserCols("su") + `,
+	pl.id, pl.title, pl.price_minor, pl.currency, pl.status,
+	(select lm.media_id::text from listing_media lm where lm.listing_id = pl.id order by lm.position limit 1)
 	from posts p join users u on u.id = p.author_id
 	left join communities tc on p.target_type = 'community' and tc.id = p.target_id
 	left join events te on p.target_type = 'event' and te.id = p.target_id
 	left join users tu on p.target_type = 'profile' and tu.id = p.target_id
 	left join posts sp on sp.id = p.shared_post_id and sp.deleted_at is null and ` + canSeeOf("sp") + `
-	left join users su on su.id = sp.author_id`
+	left join users su on su.id = sp.author_id
+	left join listings pl on pl.id = p.listing_id`
 
 func scanPost(r pg.Row) (posts.Post, error) {
 	var p posts.Post
 	var cSlug, cName, eID, eTitle, spID, spBody *string
 	var spAt *time.Time
+	var lID, lTitle, lCurrency, lStatus, lCover *string
+	var lPrice *int64
 	var wall, sharedAuthor pg.NullUser
 	dest := append([]any{&p.ID, &p.Body, &p.CreatedAt, &p.EditedAt, &p.TargetType, &p.TargetID}, pg.UserDest(&p.Author)...)
 	dest = append(append(dest, &cSlug, &cName, &eID, &eTitle), wall.Dest()...)
 	dest = append(dest, &p.MyReaction, &p.CommentCount, &p.Shares, &p.Shareable, &spID, &spBody, &spAt)
-	if err := r.Scan(append(dest, sharedAuthor.Dest()...)...); err != nil {
+	dest = append(dest, sharedAuthor.Dest()...)
+	if err := r.Scan(append(dest, &lID, &lTitle, &lPrice, &lCurrency, &lStatus, &lCover)...); err != nil {
 		return p, err
 	}
 	if cSlug != nil {
@@ -81,6 +88,9 @@ func scanPost(r pg.Row) (posts.Post, error) {
 		p.Event = &posts.EventRef{ID: *eID, Title: *eTitle}
 	}
 	p.Wall = wall.Ref()
+	if lID != nil {
+		p.Listing = &posts.ListingRef{ID: *lID, Title: *lTitle, PriceMinor: *lPrice, Currency: *lCurrency, Status: *lStatus, CoverID: lCover}
+	}
 	if spID != nil {
 		p.Shared = &posts.SharedPost{ID: *spID, Body: *spBody, CreatedAt: *spAt, Author: *sharedAuthor.Ref()}
 	}

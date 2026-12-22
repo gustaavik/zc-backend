@@ -24,10 +24,17 @@ type Post struct {
 	CommentCount, Shares int
 	Shareable            bool // false inside private communities and for non-public profile posts
 	Shared               *SharedPost
+	Listing              *ListingRef // set for the post announcing a listing in a group
 }
 
 type CommunityRef struct{ Slug, Name string }
 type EventRef struct{ ID, Title string }
+
+type ListingRef struct {
+	ID, Title, Currency, Status string
+	PriceMinor                  int64
+	CoverID                     *string
+}
 
 // SharedPost is the original a share points at.
 type SharedPost struct {

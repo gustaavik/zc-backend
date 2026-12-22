@@ -90,6 +90,11 @@ func (r Listings) Create(ctx context.Context, seller string, f marketplace.Listi
 			select $1, c from unnest($2::uuid[]) c on conflict do nothing`, id, f.CommunityIDs); err != nil {
 			return err
 		}
+		// One post per group puts the listing in its members' feeds; the embed carries the content.
+		if _, err := tx.Exec(ctx, `insert into posts (author_id, target_type, target_id, listing_id)
+			select $1, 'community', community_id, listing_id from listing_communities where listing_id = $2`, seller, id); err != nil {
+			return err
+		}
 		return setMedia(ctx, tx, id, f.MediaIDs)
 	})
 	return
@@ -132,6 +137,11 @@ func (r Listings) MemberOfAll(ctx context.Context, user string, communityIDs []s
 }
 
 func (r Listings) Delete(ctx context.Context, id string) error {
-	_, err := r.DB.Exec(ctx, `delete from listings where id = $1`, id)
-	return err
+	return r.DB.Tx(ctx, func(tx pg.DB) error {
+		if _, err := tx.Exec(ctx, `update posts set deleted_at = now() where listing_id = $1 and deleted_at is null`, id); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `delete from listings where id = $1`, id)
+		return err
+	})
 }

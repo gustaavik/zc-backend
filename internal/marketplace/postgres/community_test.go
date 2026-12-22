@@ -14,9 +14,12 @@ import (
 	"zencial/internal/marketplace"
 	"zencial/internal/marketplace/postgres"
 	"zencial/internal/platform/pg"
+	"zencial/internal/posts"
+	postspg "zencial/internal/posts/postgres"
 )
 
-// Only members can list in groups, and a private group's listings filter is for its members only.
+// Only members can list in groups, a private group's listings are for its members only, and each group
+// gets a post for the listing that lives in members' feeds until the listing is deleted.
 // TEST_DATABASE_URL=postgres://zencial:zencial@localhost:5432/zencial go test ./...
 func TestGroupListings(t *testing.T) {
 	url := os.Getenv("TEST_DATABASE_URL")
@@ -66,5 +69,30 @@ func TestGroupListings(t *testing.T) {
 		if len(ls) != c.want {
 			t.Errorf("group %s, viewer %s: %d listings, want %d", c.group, c.viewer, len(ls), c.want)
 		}
+	}
+
+	feed := postspg.Repo{DB: pg.New(pool)}
+	inFeed := func(viewer string) int {
+		ps, err := feed.Feed(ctx, viewer, posts.FeedQuery{Page: core.Page{Limit: 50}})
+		must(err)
+		n := 0
+		for _, p := range ps {
+			if p.Listing != nil && p.Listing.ID == l.ID {
+				n++
+			}
+		}
+		return n
+	}
+	if n := inFeed(member); n != 2 {
+		t.Errorf("member's feed has %d listing posts, want 2", n)
+	}
+	ps, err := feed.ByTarget(ctx, outsider, "community", group, core.Page{Limit: 10})
+	must(err)
+	if len(ps) != 0 {
+		t.Errorf("outsider sees %d posts in the private group", len(ps))
+	}
+	must(svc.Delete(ctx, member, l.ID))
+	if n := inFeed(member); n != 0 {
+		t.Errorf("after delete, member's feed has %d listing posts", n)
 	}
 }
