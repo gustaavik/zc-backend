@@ -26,6 +26,9 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	stripeapi "github.com/stripe/stripe-go/v86"
 
+	"zencial/internal/analytics"
+	analyticshttp "zencial/internal/analytics/httpapi"
+	analyticspg "zencial/internal/analytics/postgres"
 	"zencial/internal/auth"
 	authhttp "zencial/internal/auth/httpapi"
 	authpg "zencial/internal/auth/postgres"
@@ -149,6 +152,9 @@ func run() error {
 			Web: webpush.Sender{PublicKey: vapidPub, PrivateKey: vapidPriv, Subscriber: env("VAPID_SUBSCRIBER", "mailto:hej@zencial.net")}}}
 	notifySvc := &notifications.Service{Repo: notificationpg.Repo{DB: db}, Live: notificationhttp.Live{Hub: hub}, Push: pushSvc}
 	var notify core.Notifier = notifySvc
+	activity := analyticspg.Repo{DB: db}
+	tracker := &analytics.Tracker{Repo: activity, Online: hub.Users}
+	go tracker.Run(ctx)
 
 	inviteOnly := os.Getenv("INVITE_ONLY") == "true"
 	authSvc := &auth.Service{Repo: authpg.Repo{DB: db}, BaseURL: baseURL, InviteOnly: inviteOnly,
@@ -191,7 +197,7 @@ func run() error {
 		w.Write([]byte("ok"))
 	})
 	r.Route("/api", func(r chi.Router) {
-		r.Use(authhttp.Middleware(authSvc))
+		r.Use(authhttp.Middleware(authSvc), analyticshttp.Track(tracker))
 		r.Route("/auth", func(r chi.Router) {
 			(&authhttp.Handler{Svc: authSvc, SecureCookie: secure}).Routes(r)
 			(&oauthhttp.Handler{Svc: oauthSvc, BaseURL: baseURL, SecureCookie: secure}).Routes(r)
@@ -215,6 +221,7 @@ func run() error {
 			(&moderationhttp.Handler{Svc: &moderation.Service{Repo: moderationpg.Repo{DB: db}, Blobs: blobs,
 				Mail: authSvc.Mail, BaseURL: baseURL, Contact: env("LEGAL_EMAIL", "legal@zencial.net")}}).Routes(r)
 			(&invitehttp.Handler{Svc: &invites.Service{Repo: invitepg.Repo{DB: db}}}).Routes(r)
+			(&analyticshttp.Handler{Svc: &analytics.Service{Repo: activity, Online: hub.Users}}).Routes(r)
 			(&pushhttp.Handler{Svc: pushSvc}).Routes(r)
 			(&notificationhttp.Handler{Svc: notifySvc}).Routes(r)
 			r.Get("/search", (&searchhttp.Handler{Svc: &search.Service{People: userRepo, Posts: postRepo,
