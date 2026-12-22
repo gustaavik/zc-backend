@@ -82,7 +82,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (h *Handler) get(w http.ResponseWriter, r *http.Request) error {
-	l, err := h.Listings.Get(r.Context(), chi.URLParam(r, "id"))
+	l, err := h.Listings.Get(r.Context(), httpx.Me(r), chi.URLParam(r, "id"))
 	return one(w, l, err)
 }
 
@@ -172,25 +172,32 @@ func (h *Handler) Webhook(w http.ResponseWriter, r *http.Request) {
 }
 
 type Listing struct {
-	ID           string        `json:"id"`
-	Title        string        `json:"title"`
-	Description  string        `json:"description"`
-	PriceMinor   int64         `json:"price_minor"`
-	Currency     string        `json:"currency"`
-	Category     string        `json:"category"`
-	Condition    string        `json:"condition"`
-	Location     string        `json:"location"`
-	Status       string        `json:"status"`
-	CreatedAt    time.Time     `json:"created_at"`
-	Seller       httpx.User    `json:"seller"`
-	Media        []httpx.Media `json:"media"`
-	Buyable      bool          `json:"buyable"`
-	CommunityIDs []string      `json:"community_ids"`
+	ID          string        `json:"id"`
+	Title       string        `json:"title"`
+	Description string        `json:"description"`
+	PriceMinor  int64         `json:"price_minor"`
+	Currency    string        `json:"currency"`
+	Category    string        `json:"category"`
+	Condition   string        `json:"condition"`
+	Location    string        `json:"location"`
+	Status      string        `json:"status"`
+	CreatedAt   time.Time     `json:"created_at"`
+	Seller      httpx.User    `json:"seller"`
+	Media       []httpx.Media `json:"media"`
+	Buyable     bool          `json:"buyable"`
+	Communities []community   `json:"communities"`
+}
+
+type community struct {
+	ID   string `json:"id"`
+	Slug string `json:"slug"`
+	Name string `json:"name"`
 }
 
 func ListingOf(l marketplace.Listing) Listing {
 	return Listing{l.ID, l.Title, l.Description, l.PriceMinor, l.Currency, l.Category, l.Condition, l.Location, l.Status, l.CreatedAt,
-		httpx.UserOf(l.Seller), httpx.MediaList(l.Media), l.Buyable(), l.CommunityIDs}
+		httpx.UserOf(l.Seller), httpx.MediaList(l.Media), l.Buyable(),
+		httpx.Map(l.Communities, func(c marketplace.CommunityRef) community { return community(c) })}
 }
 
 type order struct {

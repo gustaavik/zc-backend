@@ -57,8 +57,12 @@ func TestGroupListings(t *testing.T) {
 	}
 	l, err := svc.Create(ctx, member, f)
 	must(err)
-	if len(l.CommunityIDs) != 2 {
-		t.Fatalf("communities = %v, want %s and %s", l.CommunityIDs, group, open)
+	if len(l.Communities) != 2 {
+		t.Fatalf("communities = %v, want %s and %s", l.Communities, group, open)
+	}
+	// The outsider sees only the public group on the listing.
+	if got, err := svc.Get(ctx, outsider, l.ID); err != nil || len(got.Communities) != 1 || got.Communities[0].ID != open {
+		t.Errorf("outsider sees groups %v (%v), want only %s", got.Communities, err, open)
 	}
 	for _, c := range []struct {
 		group, viewer string

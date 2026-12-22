@@ -13,13 +13,12 @@ type Listings struct{ DB pg.DB }
 var _ marketplace.ListingRepository = Listings{}
 
 var selectListing = `select l.id, l.title, l.description, l.price_minor, l.currency, l.category, l.condition, l.location, l.status,
-	l.created_at,
-	array(select lc.community_id::text from listing_communities lc where lc.listing_id = l.id), ` + pg.UserCols("u") + `, u.stripe_payouts_enabled
+	l.created_at, ` + pg.UserCols("u") + `, u.stripe_payouts_enabled
 	from listings l join users u on u.id = l.seller_id`
 
 func (r Listings) list(ctx context.Context, sql string, args ...any) ([]marketplace.Listing, error) {
 	ls, err := pg.List(ctx, r.DB, func(row pg.Row) (l marketplace.Listing, err error) {
-		dest := []any{&l.ID, &l.Title, &l.Description, &l.PriceMinor, &l.Currency, &l.Category, &l.Condition, &l.Location, &l.Status, &l.CreatedAt, &l.CommunityIDs}
+		dest := []any{&l.ID, &l.Title, &l.Description, &l.PriceMinor, &l.Currency, &l.Category, &l.Condition, &l.Location, &l.Status, &l.CreatedAt}
 		return l, row.Scan(append(append(dest, pg.UserDest(&l.Seller)...), &l.SellerPayouts)...)
 	}, sql, args...)
 	if err != nil || len(ls) == 0 {
@@ -128,6 +127,14 @@ func (r Listings) HasOpenOrder(ctx context.Context, id string) (open bool, err e
 func (r Listings) IsAdmin(ctx context.Context, user string) (ok bool, err error) {
 	err = r.DB.QueryRow(ctx, `select is_admin from users where id = $1`, user).Scan(&ok)
 	return
+}
+
+func (r Listings) Communities(ctx context.Context, viewer, id string) ([]marketplace.CommunityRef, error) {
+	return pg.List(ctx, r.DB, func(row pg.Row) (c marketplace.CommunityRef, err error) { return c, row.Scan(&c.ID, &c.Slug, &c.Name) },
+		`select c.id, c.slug, c.name from listing_communities lc join communities c on c.id = lc.community_id
+		where lc.listing_id = $2 and (c.visibility = 'public'
+			or exists (select 1 from community_members m where m.community_id = c.id and m.user_id = $1 and m.status = 'active'))
+		order by c.name`, viewer, id)
 }
 
 func (r Listings) MemberOfAll(ctx context.Context, user string, communityIDs []string) (ok bool, err error) {

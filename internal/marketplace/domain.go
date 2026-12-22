@@ -18,10 +18,12 @@ type Listing struct {
 	Status                                  string // active, reserved, sold
 	CreatedAt                               time.Time
 	Seller                                  core.UserRef
-	SellerPayouts                           bool     // the seller can be paid through Stripe
-	CommunityIDs                            []string // the groups it's posted to, besides the marketplace
+	SellerPayouts                           bool           // the seller can be paid through Stripe
+	Communities                             []CommunityRef // the groups it's posted to that the viewer can see; only set by Get
 	Media                                   []core.MediaRef
 }
+
+type CommunityRef struct{ ID, Slug, Name string }
 
 // Buyable is true when the listing can be paid for in the app rather than arranged by message.
 func (l Listing) Buyable() bool { return l.Status == "active" && l.SellerPayouts && l.PriceMinor > 0 }
@@ -95,6 +97,8 @@ type ListingRepository interface {
 	SellerID(ctx context.Context, id string) (string, error)
 	HasOpenOrder(ctx context.Context, id string) (bool, error)
 	IsAdmin(ctx context.Context, user string) (bool, error)
+	// Communities lists the listing's groups that viewer can see: public ones, and private ones they're in.
+	Communities(ctx context.Context, viewer, id string) ([]CommunityRef, error)
 	MemberOfAll(ctx context.Context, user string, communityIDs []string) (bool, error)
 	Delete(ctx context.Context, id string) error
 }

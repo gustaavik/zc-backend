@@ -18,8 +18,13 @@ func (s *ListingService) List(ctx context.Context, q ListingQuery) ([]Listing, e
 	return s.Repo.List(ctx, q)
 }
 
-func (s *ListingService) Get(ctx context.Context, id string) (Listing, error) {
-	return s.Repo.Get(ctx, id)
+func (s *ListingService) Get(ctx context.Context, viewer, id string) (Listing, error) {
+	l, err := s.Repo.Get(ctx, id)
+	if err != nil {
+		return l, err
+	}
+	l.Communities, err = s.Repo.Communities(ctx, viewer, id)
+	return l, err
 }
 
 func (s *ListingService) checkMedia(ctx context.Context, user string, ids []string) error {
@@ -58,7 +63,7 @@ func (s *ListingService) Create(ctx context.Context, seller string, f ListingFie
 	if err != nil {
 		return Listing{}, err
 	}
-	return s.Repo.Get(ctx, id)
+	return s.Get(ctx, seller, id)
 }
 
 // Update is for the seller only.
@@ -80,7 +85,7 @@ func (s *ListingService) Update(ctx context.Context, user, id string, f ListingF
 	if err := s.Repo.Update(ctx, id, f); err != nil {
 		return Listing{}, err
 	}
-	return s.Repo.Get(ctx, id)
+	return s.Get(ctx, user, id)
 }
 
 // Delete is for the seller and admins, and not while someone is buying it.
