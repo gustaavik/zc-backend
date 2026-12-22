@@ -87,6 +87,14 @@ func TestCreateWithMusic(t *testing.T) {
 	if m := f.created.Music; m == nil || m.Title != "Song" {
 		t.Fatalf("track not looked up: %+v", m)
 	}
+	for _, start := range []int{-1, 16} {
+		if _, err := s.Create(ctx, NewPost{AuthorID: "bo", TargetType: "profile", Body: "hej", MusicID: ptr("42"), MusicStart: start}); err == nil {
+			t.Fatalf("clip start %d accepted", start)
+		}
+	}
+	if _, err := s.Create(ctx, NewPost{AuthorID: "bo", TargetType: "profile", Body: "hej", MusicID: ptr("42"), MusicStart: 15}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func ptr(s string) *string { return &s }

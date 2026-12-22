@@ -26,6 +26,7 @@ type Post struct {
 	Shared               *SharedPost
 	Listing              *ListingRef // set for the post announcing a listing in a group
 	Music                *core.Track
+	MusicStart           int // seconds into the preview where the post's clip starts
 }
 
 type CommunityRef struct{ Slug, Name string }
@@ -61,6 +62,7 @@ type NewPost struct {
 	SharedPostID                         *string
 	MusicID                              *string
 	Music                                *core.Track // looked up from MusicID by the use case
+	MusicStart                           int
 }
 
 // Tracks looks up songs in the music catalogue; core.ErrNotFound for unknown ids.

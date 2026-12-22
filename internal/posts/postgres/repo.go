@@ -59,7 +59,7 @@ var selectPost = `select p.id, p.body, p.created_at, p.edited_at, p.target_type,
 	sp.id, sp.body, sp.created_at, ` + pg.UserCols("su") + `,
 	pl.id, pl.title, pl.price_minor, pl.currency, pl.status,
 	(select lm.media_id::text from listing_media lm where lm.listing_id = pl.id order by lm.position limit 1),
-	p.music_id, p.music_title, p.music_artist, p.music_cover
+	p.music_id, p.music_title, p.music_artist, p.music_cover, p.music_start
 	from posts p join users u on u.id = p.author_id
 	left join communities tc on p.target_type = 'community' and tc.id = p.target_id
 	left join events te on p.target_type = 'event' and te.id = p.target_id
@@ -81,7 +81,7 @@ func scanPost(r pg.Row) (posts.Post, error) {
 	dest = append(dest, &p.MyReaction, &p.CommentCount, &p.Shares, &p.Shareable, &spID, &spBody, &spAt)
 	dest = append(dest, sharedAuthor.Dest()...)
 	if err := r.Scan(append(dest, &lID, &lTitle, &lPrice, &lCurrency, &lStatus, &lCover,
-		&music.id, &music.title, &music.artist, &music.cover)...); err != nil {
+		&music.id, &music.title, &music.artist, &music.cover, &p.MusicStart)...); err != nil {
 		return p, err
 	}
 	if cSlug != nil {
@@ -243,9 +243,9 @@ func (r Repo) Create(ctx context.Context, np posts.NewPost) (id string, err erro
 			mID, mTitle, mArtist, mCover = &t.ID, &t.Title, &t.Artist, &t.Cover
 		}
 		if err := tx.QueryRow(ctx, `insert into posts (author_id, target_type, target_id, body, shared_post_id,
-			music_id, music_title, music_artist, music_cover)
-			values ($1, $2, $3, $4, $5, $6, $7, $8, $9) returning id`, np.AuthorID, np.TargetType, np.TargetID, np.Body, np.SharedPostID,
-			mID, mTitle, mArtist, mCover).Scan(&id); err != nil {
+			music_id, music_title, music_artist, music_cover, music_start)
+			values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) returning id`, np.AuthorID, np.TargetType, np.TargetID, np.Body, np.SharedPostID,
+			mID, mTitle, mArtist, mCover, np.MusicStart).Scan(&id); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, `insert into post_media (post_id, media_id, position)
