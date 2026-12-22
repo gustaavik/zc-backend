@@ -56,12 +56,14 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) error {
 		Body         string   `json:"body"`
 		MediaIDs     []string `json:"media_ids"`
 		SharedPostID *string  `json:"shared_post_id"`
+		MusicID      *string  `json:"music_id"`
+		MusicStart   int      `json:"music_start"`
 	}
 	if err := httpx.Decode(w, r, &in); err != nil {
 		return err
 	}
 	p, err := h.Svc.Create(r.Context(), posts.NewPost{AuthorID: httpx.Me(r), TargetType: in.TargetType, TargetID: in.TargetID,
-		Body: in.Body, MediaIDs: in.MediaIDs, SharedPostID: in.SharedPostID})
+		Body: in.Body, MediaIDs: in.MediaIDs, SharedPostID: in.SharedPostID, MusicID: in.MusicID, MusicStart: in.MusicStart})
 	if err != nil {
 		return err
 	}
@@ -165,6 +167,15 @@ type Post struct {
 	Shareable    bool           `json:"shareable"`
 	Shared       *shared        `json:"shared"`
 	Listing      *listing       `json:"listing"`
+	Music        *music         `json:"music"`
+}
+
+type music struct {
+	ID     string `json:"id"`
+	Title  string `json:"title"`
+	Artist string `json:"artist"`
+	Cover  string `json:"cover"`
+	Start  int    `json:"start"`
 }
 
 type listing struct {
@@ -198,6 +209,9 @@ func PostOf(p posts.Post) Post {
 	}
 	if l := p.Listing; l != nil {
 		j.Listing = &listing{l.ID, l.Title, l.PriceMinor, l.Currency, l.Status, l.CoverID}
+	}
+	if t := p.Music; t != nil {
+		j.Music = &music{t.ID, t.Title, t.Artist, t.Cover, p.MusicStart}
 	}
 	if s := p.Shared; s != nil {
 		j.Shared = &shared{s.ID, s.Body, s.CreatedAt, httpx.UserOf(s.Author), httpx.MediaList(s.Media)}

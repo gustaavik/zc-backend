@@ -2,6 +2,7 @@ package posts
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"regexp"
 	"slices"
@@ -13,9 +14,13 @@ import (
 type Service struct {
 	Repo   Repository
 	Notify core.Notifier
+	Tracks Tracks
 }
 
 const maxMedia = 10
+
+// A post plays a 15-second clip of the catalogue's 30-second preview, starting at most maxMusicStart in.
+const maxMusicStart = 15
 
 // mentionRe matches @handle; handles are [A-Za-z0-9_]{3,30} (users table check).
 var mentionRe = regexp.MustCompile(`(?:^|[^A-Za-z0-9_@])@([A-Za-z0-9_]{3,30})\b`)
@@ -65,6 +70,18 @@ func (s *Service) Create(ctx context.Context, p NewPost) (Post, error) {
 		} else if !ok {
 			return Post{}, core.Invalid("media_invalid")
 		}
+	}
+	if p.MusicStart < 0 || p.MusicStart > maxMusicStart || (p.MusicStart > 0 && p.MusicID == nil) {
+		return Post{}, core.Invalid("music_start_invalid")
+	}
+	if p.MusicID != nil {
+		t, err := s.Tracks.Track(ctx, *p.MusicID)
+		if errors.Is(err, core.ErrNotFound) {
+			return Post{}, core.Invalid("music_invalid")
+		} else if err != nil {
+			return Post{}, err
+		}
+		p.Music = &t // stored as given by the catalogue, not the client
 	}
 	var sharedAuthor string
 	if p.SharedPostID != nil {

@@ -58,7 +58,8 @@ var selectPost = `select p.id, p.body, p.created_at, p.edited_at, p.target_type,
 	not ` + restricted + `,
 	sp.id, sp.body, sp.created_at, ` + pg.UserCols("su") + `,
 	pl.id, pl.title, pl.price_minor, pl.currency, pl.status,
-	(select lm.media_id::text from listing_media lm where lm.listing_id = pl.id order by lm.position limit 1)
+	(select lm.media_id::text from listing_media lm where lm.listing_id = pl.id order by lm.position limit 1),
+	p.music_id, p.music_title, p.music_artist, p.music_cover, p.music_start
 	from posts p join users u on u.id = p.author_id
 	left join communities tc on p.target_type = 'community' and tc.id = p.target_id
 	left join events te on p.target_type = 'event' and te.id = p.target_id
@@ -73,12 +74,14 @@ func scanPost(r pg.Row) (posts.Post, error) {
 	var spAt *time.Time
 	var lID, lTitle, lCurrency, lStatus, lCover *string
 	var lPrice *int64
+	var music struct{ id, title, artist, cover *string }
 	var wall, sharedAuthor pg.NullUser
 	dest := append([]any{&p.ID, &p.Body, &p.CreatedAt, &p.EditedAt, &p.TargetType, &p.TargetID}, pg.UserDest(&p.Author)...)
 	dest = append(append(dest, &cSlug, &cName, &eID, &eTitle), wall.Dest()...)
 	dest = append(dest, &p.MyReaction, &p.CommentCount, &p.Shares, &p.Shareable, &spID, &spBody, &spAt)
 	dest = append(dest, sharedAuthor.Dest()...)
-	if err := r.Scan(append(dest, &lID, &lTitle, &lPrice, &lCurrency, &lStatus, &lCover)...); err != nil {
+	if err := r.Scan(append(dest, &lID, &lTitle, &lPrice, &lCurrency, &lStatus, &lCover,
+		&music.id, &music.title, &music.artist, &music.cover, &p.MusicStart)...); err != nil {
 		return p, err
 	}
 	if cSlug != nil {
@@ -88,6 +91,9 @@ func scanPost(r pg.Row) (posts.Post, error) {
 		p.Event = &posts.EventRef{ID: *eID, Title: *eTitle}
 	}
 	p.Wall = wall.Ref()
+	if music.id != nil {
+		p.Music = &core.Track{ID: *music.id, Title: *music.title, Artist: *music.artist, Cover: *music.cover}
+	}
 	if lID != nil {
 		p.Listing = &posts.ListingRef{ID: *lID, Title: *lTitle, PriceMinor: *lPrice, Currency: *lCurrency, Status: *lStatus, CoverID: lCover}
 	}
@@ -232,8 +238,14 @@ func (r Repo) OwnsMedia(ctx context.Context, user string, ids []string) (ok bool
 
 func (r Repo) Create(ctx context.Context, np posts.NewPost) (id string, err error) {
 	err = r.DB.Tx(ctx, func(tx pg.DB) error {
-		if err := tx.QueryRow(ctx, `insert into posts (author_id, target_type, target_id, body, shared_post_id)
-			values ($1, $2, $3, $4, $5) returning id`, np.AuthorID, np.TargetType, np.TargetID, np.Body, np.SharedPostID).Scan(&id); err != nil {
+		var mID, mTitle, mArtist, mCover *string
+		if t := np.Music; t != nil {
+			mID, mTitle, mArtist, mCover = &t.ID, &t.Title, &t.Artist, &t.Cover
+		}
+		if err := tx.QueryRow(ctx, `insert into posts (author_id, target_type, target_id, body, shared_post_id,
+			music_id, music_title, music_artist, music_cover, music_start)
+			values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) returning id`, np.AuthorID, np.TargetType, np.TargetID, np.Body, np.SharedPostID,
+			mID, mTitle, mArtist, mCover, np.MusicStart).Scan(&id); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, `insert into post_media (post_id, media_id, position)

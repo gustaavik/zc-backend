@@ -60,7 +60,41 @@ func newSvc() (*Service, *fake) {
 		"private": {AuthorID: "anna", Visible: true, Restricted: true},
 		"share":   {AuthorID: "bo", Visible: true, SharedPostID: ptr("pub")},
 	}, comments: map[string]CommentMeta{"top": {PostID: "pub", AuthorID: "bo"}, "reply": {PostID: "pub", AuthorID: "cy", ParentID: ptr("top")}}}
-	return &Service{Repo: f, Notify: f}, f
+	return &Service{Repo: f, Notify: f, Tracks: tracks{}}, f
+}
+
+type tracks struct{}
+
+func (tracks) Track(_ context.Context, id string) (core.Track, error) {
+	if id != "42" {
+		return core.Track{}, core.ErrNotFound
+	}
+	return core.Track{ID: "42", Title: "Song", Artist: "Band"}, nil
+}
+
+func TestCreateWithMusic(t *testing.T) {
+	s, f := newSvc()
+	ctx := context.Background()
+	if _, err := s.Create(ctx, NewPost{AuthorID: "bo", TargetType: "profile", MusicID: ptr("42")}); err == nil {
+		t.Fatal("music alone accepted as a post")
+	}
+	if _, err := s.Create(ctx, NewPost{AuthorID: "bo", TargetType: "profile", Body: "hej", MusicID: ptr("7")}); err == nil {
+		t.Fatal("unknown track accepted")
+	}
+	if _, err := s.Create(ctx, NewPost{AuthorID: "bo", TargetType: "profile", Body: "hej", MusicID: ptr("42")}); err != nil {
+		t.Fatal(err)
+	}
+	if m := f.created.Music; m == nil || m.Title != "Song" {
+		t.Fatalf("track not looked up: %+v", m)
+	}
+	for _, start := range []int{-1, 16} {
+		if _, err := s.Create(ctx, NewPost{AuthorID: "bo", TargetType: "profile", Body: "hej", MusicID: ptr("42"), MusicStart: start}); err == nil {
+			t.Fatalf("clip start %d accepted", start)
+		}
+	}
+	if _, err := s.Create(ctx, NewPost{AuthorID: "bo", TargetType: "profile", Body: "hej", MusicID: ptr("42"), MusicStart: 15}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func ptr(s string) *string { return &s }

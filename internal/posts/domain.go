@@ -25,6 +25,8 @@ type Post struct {
 	Shareable            bool // false inside private communities and for non-public profile posts
 	Shared               *SharedPost
 	Listing              *ListingRef // set for the post announcing a listing in a group
+	Music                *core.Track
+	MusicStart           int // seconds into the preview where the post's clip starts
 }
 
 type CommunityRef struct{ Slug, Name string }
@@ -58,6 +60,14 @@ type NewPost struct {
 	AuthorID, TargetType, TargetID, Body string
 	MediaIDs                             []string
 	SharedPostID                         *string
+	MusicID                              *string
+	Music                                *core.Track // looked up from MusicID by the use case
+	MusicStart                           int
+}
+
+// Tracks looks up songs in the music catalogue; core.ErrNotFound for unknown ids.
+type Tracks interface {
+	Track(ctx context.Context, id string) (core.Track, error)
 }
 
 // Meta is what the rules need to know about an existing post.
