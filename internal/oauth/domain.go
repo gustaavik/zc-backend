@@ -18,6 +18,7 @@ type State struct {
 	State, Provider, Verifier, Nonce, Next string
 	Invite                                 string  // beta invite code, used only if this creates an account
 	LinkUser                               *string // set when a logged-in user links or verifies
+	AppChallenge                           string  // base64url SHA-256 of the native app's verifier; "" on the web
 	ExpiresAt                              time.Time
 }
 
@@ -42,6 +43,9 @@ type Repository interface {
 	// CreateUser returns ok false when the handle is taken. It uses up one signup on invite unless it is "";
 	// core.Invalid("invite_invalid") when it can't be used.
 	CreateUser(ctx context.Context, email, handle, name, invite string) (id string, ok bool, err error)
+	SaveAppCode(ctx context.Context, code, session, challenge string, expires time.Time) error
+	// TakeAppCode removes and returns an unexpired code's session and challenge; core.ErrNotFound otherwise.
+	TakeAppCode(ctx context.Context, code string) (session, challenge string, err error)
 }
 
 // Sessions starts a logged-in session (the auth feature).

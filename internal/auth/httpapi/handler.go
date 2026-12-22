@@ -3,6 +3,7 @@ package httpapi
 
 import (
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -24,12 +25,26 @@ func SetSession(w http.ResponseWriter, token string, maxAge int, secure bool) {
 
 func ClearSession(w http.ResponseWriter, secure bool) { SetSession(w, "", -1, secure) }
 
+// Token is the session token of a request: the native app sends it as a bearer token, the web as the cookie.
+func Token(r *http.Request) string {
+	if t, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
+		return t
+	}
+	if c, err := r.Cookie(CookieName); err == nil {
+		return c.Value
+	}
+	return ""
+}
+
+// IsApp says the request comes from the native app, which keeps the token itself instead of a cookie.
+func IsApp(r *http.Request) bool { return r.Header.Get("X-Client") == "app" }
+
 // Middleware attaches the session's user id to the request context.
 func Middleware(svc *auth.Service) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if c, err := r.Cookie(CookieName); err == nil {
-				if id := svc.Authenticate(r.Context(), c.Value); id != "" {
+			if t := Token(r); t != "" {
+				if id := svc.Authenticate(r.Context(), t); id != "" {
 					r = r.WithContext(httpx.WithUser(r.Context(), id))
 				}
 			}
@@ -59,7 +74,10 @@ func (h *Handler) Routes(r chi.Router) {
 	}).ServeHTTP)
 }
 
-func (h *Handler) loggedIn(w http.ResponseWriter, token string) error {
+func (h *Handler) loggedIn(w http.ResponseWriter, r *http.Request, token string) error {
+	if IsApp(r) {
+		return httpx.OK(w, map[string]string{"token": token})
+	}
 	SetSession(w, token, int(auth.SessionTTL.Seconds()), h.SecureCookie)
 	return httpx.NoContent(w)
 }
@@ -81,7 +99,7 @@ func (h *Handler) signup(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	return h.loggedIn(w, token)
+	return h.loggedIn(w, r, token)
 }
 
 func (h *Handler) login(w http.ResponseWriter, r *http.Request) error {
@@ -93,12 +111,12 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	return h.loggedIn(w, token)
+	return h.loggedIn(w, r, token)
 }
 
 func (h *Handler) logout(w http.ResponseWriter, r *http.Request) error {
-	if c, err := r.Cookie(CookieName); err == nil {
-		if err := h.Svc.Logout(r.Context(), c.Value); err != nil {
+	if t := Token(r); t != "" {
+		if err := h.Svc.Logout(r.Context(), t); err != nil {
 			return err
 		}
 	}

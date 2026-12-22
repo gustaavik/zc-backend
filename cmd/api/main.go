@@ -78,6 +78,7 @@ import (
 	posthttp "zencial/internal/posts/httpapi"
 	postpg "zencial/internal/posts/postgres"
 	"zencial/internal/push"
+	"zencial/internal/push/expo"
 	pushhttp "zencial/internal/push/httpapi"
 	pushpg "zencial/internal/push/postgres"
 	"zencial/internal/push/webpush"
@@ -144,7 +145,8 @@ func run() error {
 	hub := &realtime.Hub{Origins: []string{base.Host}}
 	vapidPub, vapidPriv := webpush.Keys(os.Getenv("VAPID_PUBLIC_KEY"), os.Getenv("VAPID_PRIVATE_KEY"))
 	pushSvc := &push.Service{Repo: pushpg.Repo{DB: db}, Presence: hub, PublicKey: vapidPub,
-		Sender: webpush.Sender{PublicKey: vapidPub, PrivateKey: vapidPriv, Subscriber: env("VAPID_SUBSCRIBER", "mailto:hej@zencial.net")}}
+		Sender: expo.Router{Expo: expo.Sender{Client: &http.Client{Timeout: 10 * time.Second}},
+			Web: webpush.Sender{PublicKey: vapidPub, PrivateKey: vapidPriv, Subscriber: env("VAPID_SUBSCRIBER", "mailto:hej@zencial.net")}}}
 	notifySvc := &notifications.Service{Repo: notificationpg.Repo{DB: db}, Live: notificationhttp.Live{Hub: hub}, Push: pushSvc}
 	var notify core.Notifier = notifySvc
 
