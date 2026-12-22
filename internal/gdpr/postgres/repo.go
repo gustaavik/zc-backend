@@ -33,6 +33,7 @@ var documents = map[string]string{
 	"messages.json":          `select coalesce(json_agg(x order by x.created_at), '[]') from (select m.conversation_id, m.body, encode(m.ciphertext, 'base64') as ciphertext, m.media_id, m.created_at from messages m where m.sender_id = $1) x`,
 	"message_reactions.json": `select coalesce(json_agg(x order by x.created_at), '[]') from (select r.message_id, m.conversation_id, r.emoji, encode(r.ciphertext, 'base64') as ciphertext, r.created_at from message_reactions r join messages m on m.id = r.message_id where r.user_id = $1) x`,
 	"e2e_key.json":           `select coalesce(json_agg(x), '[]') from (select encode(public_key, 'base64') as public_key, encode(sealed_key, 'base64') as sealed_key, encode(salt, 'base64') as salt, updated_at from e2e_keys where user_id = $1) x`,
+	"activity.json":          `select coalesce(json_agg(x order by x.day), '[]') from (select day, minutes from user_activity where user_id = $1) x`,
 	"notifications.json":     `select coalesce(json_agg(x), '[]') from (select kind, subject_type, subject_id, created_at, read_at from notifications where user_id = $1) x`,
 }
 

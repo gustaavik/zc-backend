@@ -111,3 +111,14 @@ func (h *Hub) Online(userID string) bool {
 	defer h.mu.Unlock()
 	return len(h.conns[userID]) > 0
 }
+
+// Users lists everyone with at least one open tab.
+func (h *Hub) Users() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := make([]string, 0, len(h.conns))
+	for id := range h.conns {
+		out = append(out, id)
+	}
+	return out
+}
