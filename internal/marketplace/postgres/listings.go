@@ -13,12 +13,13 @@ type Listings struct{ DB pg.DB }
 var _ marketplace.ListingRepository = Listings{}
 
 var selectListing = `select l.id, l.title, l.description, l.price_minor, l.currency, l.category, l.condition, l.location, l.status,
-	l.created_at, ` + pg.UserCols("u") + `, u.stripe_payouts_enabled
+	l.created_at,
+	array(select lc.community_id::text from listing_communities lc where lc.listing_id = l.id), ` + pg.UserCols("u") + `, u.stripe_payouts_enabled
 	from listings l join users u on u.id = l.seller_id`
 
 func (r Listings) list(ctx context.Context, sql string, args ...any) ([]marketplace.Listing, error) {
 	ls, err := pg.List(ctx, r.DB, func(row pg.Row) (l marketplace.Listing, err error) {
-		dest := []any{&l.ID, &l.Title, &l.Description, &l.PriceMinor, &l.Currency, &l.Category, &l.Condition, &l.Location, &l.Status, &l.CreatedAt}
+		dest := []any{&l.ID, &l.Title, &l.Description, &l.PriceMinor, &l.Currency, &l.Category, &l.Condition, &l.Location, &l.Status, &l.CreatedAt, &l.CommunityIDs}
 		return l, row.Scan(append(append(dest, pg.UserDest(&l.Seller)...), &l.SellerPayouts)...)
 	}, sql, args...)
 	if err != nil || len(ls) == 0 {
@@ -43,7 +44,10 @@ func (r Listings) List(ctx context.Context, q marketplace.ListingQuery) ([]marke
 		and ($4 = '' or l.category = $4)
 		and (case when $5 = '' then l.status <> 'sold' else l.seller_id = nullif($5, '')::uuid end)
 		and l.price_minor between $6 and $7
-		order by l.id desc limit $2`, q.Before, q.Limit, q.Q, q.Category, q.Seller, q.Min, q.Max)
+		and ($8 = '' or exists (select 1 from listing_communities lc join communities c on c.id = lc.community_id
+			where lc.listing_id = l.id and lc.community_id = nullif($8, '')::uuid and
+			(c.visibility = 'public' or exists (select 1 from community_members m where m.community_id = c.id and m.user_id = nullif($9, '')::uuid and m.status = 'active'))))
+		order by l.id desc limit $2`, q.Before, q.Limit, q.Q, q.Category, q.Seller, q.Min, q.Max, q.Community, q.Viewer)
 }
 
 func (r Listings) Search(ctx context.Context, q string, limit int) ([]marketplace.Listing, error) {
@@ -82,6 +86,10 @@ func (r Listings) Create(ctx context.Context, seller string, f marketplace.Listi
 			returning id`, seller, f.Title, f.Description, f.PriceMinor, f.Currency, f.Category, f.Condition, f.Location).Scan(&id); err != nil {
 			return err
 		}
+		if _, err := tx.Exec(ctx, `insert into listing_communities (listing_id, community_id)
+			select $1, c from unnest($2::uuid[]) c on conflict do nothing`, id, f.CommunityIDs); err != nil {
+			return err
+		}
 		return setMedia(ctx, tx, id, f.MediaIDs)
 	})
 	return
@@ -114,6 +122,12 @@ func (r Listings) HasOpenOrder(ctx context.Context, id string) (open bool, err e
 
 func (r Listings) IsAdmin(ctx context.Context, user string) (ok bool, err error) {
 	err = r.DB.QueryRow(ctx, `select is_admin from users where id = $1`, user).Scan(&ok)
+	return
+}
+
+func (r Listings) MemberOfAll(ctx context.Context, user string, communityIDs []string) (ok bool, err error) {
+	err = r.DB.QueryRow(ctx, `select count(*) = cardinality(array(select distinct unnest($2::uuid[]))) from community_members
+		where community_id = any($2::uuid[]) and user_id = $1 and status = 'active'`, user, communityIDs).Scan(&ok)
 	return
 }
 

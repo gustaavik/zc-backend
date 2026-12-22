@@ -45,6 +45,15 @@ func (s *ListingService) Create(ctx context.Context, seller string, f ListingFie
 	if err := s.checkMedia(ctx, seller, f.MediaIDs); err != nil {
 		return Listing{}, err
 	}
+	if len(f.CommunityIDs) > 0 {
+		ok, err := s.Repo.MemberOfAll(ctx, seller, f.CommunityIDs)
+		if err != nil {
+			return Listing{}, err
+		}
+		if !ok {
+			return Listing{}, core.ErrForbidden
+		}
+	}
 	id, err := s.Repo.Create(ctx, seller, f)
 	if err != nil {
 		return Listing{}, err
@@ -57,6 +66,7 @@ func (s *ListingService) Update(ctx context.Context, user, id string, f ListingF
 	if !validCategory(f.Category) || len(f.MediaIDs) > maxImages {
 		return Listing{}, core.Invalid("listing_invalid")
 	}
+	f.CommunityIDs = nil // groups are chosen on create only
 	seller, err := s.Repo.SellerID(ctx, id)
 	if err != nil {
 		return Listing{}, err
