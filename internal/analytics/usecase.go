@@ -68,15 +68,23 @@ func (t *Tracker) take() []string {
 	return out
 }
 
-// Run flushes once a minute until ctx ends.
+// Run flushes once a minute, and prunes old activity once a day, until ctx ends.
 func (t *Tracker) Run(ctx context.Context) {
 	tick := time.NewTicker(time.Minute)
 	defer tick.Stop()
+	pruned := ""
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
+			if today := time.Now().Format(time.DateOnly); today != pruned {
+				if err := t.Repo.Prune(ctx); err != nil {
+					slog.Warn("activity prune failed", "err", err)
+				} else {
+					pruned = today
+				}
+			}
 			if users := t.take(); len(users) > 0 {
 				if err := t.Repo.Record(ctx, users); err != nil {
 					slog.Warn("activity flush failed", "err", err)

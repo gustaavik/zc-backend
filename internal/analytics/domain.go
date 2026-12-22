@@ -24,5 +24,7 @@ type Repository interface {
 	Stats(ctx context.Context) (Stats, error)
 	// Record adds one minute of activity today for each user.
 	Record(ctx context.Context, users []string) error
+	// Prune deletes activity older than the 30 days the stats use, as the privacy policy promises.
+	Prune(ctx context.Context) error
 	IsAdmin(ctx context.Context, user string) (bool, error)
 }

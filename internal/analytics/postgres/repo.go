@@ -53,6 +53,11 @@ func (r Repo) Record(ctx context.Context, users []string) error {
 	return err
 }
 
+func (r Repo) Prune(ctx context.Context) error {
+	_, err := r.DB.Exec(ctx, `delete from user_activity where day <= current_date - 30`)
+	return err
+}
+
 func (r Repo) IsAdmin(ctx context.Context, user string) (ok bool, err error) {
 	err = r.DB.QueryRow(ctx, `select is_admin from users where id = $1`, user).Scan(&ok)
 	return
