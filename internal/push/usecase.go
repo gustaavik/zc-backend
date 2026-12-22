@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -19,7 +20,8 @@ type Service struct {
 }
 
 func (s *Service) Subscribe(ctx context.Context, user string, sub Subscription) error {
-	if !pushService(sub.Endpoint) || sub.P256dh == "" || sub.Auth == "" || len(sub.Endpoint) > 2000 {
+	web := pushService(sub.Endpoint) && sub.P256dh != "" && sub.Auth != "" && len(sub.Endpoint) <= 2000
+	if !web && !IsExpo(sub.Endpoint) {
 		return core.Invalid("invalid")
 	}
 	return s.Repo.Save(ctx, user, sub)
@@ -41,6 +43,12 @@ func pushService(endpoint string) bool {
 	}
 	return false
 }
+
+var expoToken = regexp.MustCompile(`^ExponentPushToken\[[A-Za-z0-9_-]{1,100}\]$`)
+
+// IsExpo says the endpoint is the native app's Expo push token rather than a browser's Web Push endpoint.
+// The app stores it in the endpoint column, without keys.
+func IsExpo(endpoint string) bool { return expoToken.MatchString(endpoint) }
 
 func (s *Service) Unsubscribe(ctx context.Context, user, endpoint string) error {
 	return s.Repo.Delete(ctx, user, endpoint)

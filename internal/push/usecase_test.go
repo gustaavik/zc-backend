@@ -20,3 +20,16 @@ func TestPushService(t *testing.T) {
 		}
 	}
 }
+
+func TestIsExpo(t *testing.T) {
+	for token, want := range map[string]bool{
+		"ExponentPushToken[xxxxxxxxxxxxxxxxxxxxxx]": true,
+		"ExponentPushToken[]":                       false,
+		"ExponentPushToken[x] ":                     false,
+		"https://exp.host/ExponentPushToken[x]":     false,
+	} {
+		if got := IsExpo(token); got != want {
+			t.Errorf("%q: got %v, want %v", token, got, want)
+		}
+	}
+}

@@ -4,6 +4,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"time"
 
 	"zencial/internal/core"
 	invitespg "zencial/internal/invites/postgres"
@@ -17,15 +18,27 @@ var _ oauth.Repository = Repo{}
 
 func (r Repo) SaveState(ctx context.Context, s oauth.State) error {
 	_, err := r.DB.Exec(ctx, `with old as (delete from oauth_states where expires_at < now())
-		insert into oauth_states (state, provider, verifier, nonce, link_user, next, expires_at, invite)
-		values ($1, $2, $3, $4, $5, $6, $7, $8)`, s.State, s.Provider, s.Verifier, s.Nonce, s.LinkUser, s.Next, s.ExpiresAt, s.Invite)
+		insert into oauth_states (state, provider, verifier, nonce, link_user, next, expires_at, invite, app_challenge)
+		values ($1, $2, $3, $4, $5, $6, $7, $8, $9)`, s.State, s.Provider, s.Verifier, s.Nonce, s.LinkUser, s.Next, s.ExpiresAt, s.Invite, s.AppChallenge)
 	return err
 }
 
 func (r Repo) TakeState(ctx context.Context, state, provider string) (s oauth.State, err error) {
 	err = r.DB.QueryRow(ctx, `delete from oauth_states where state = $1 and provider = $2 and expires_at > now()
-		returning state, provider, verifier, nonce, link_user, next, expires_at, invite`, state, provider).
-		Scan(&s.State, &s.Provider, &s.Verifier, &s.Nonce, &s.LinkUser, &s.Next, &s.ExpiresAt, &s.Invite)
+		returning state, provider, verifier, nonce, link_user, next, expires_at, invite, app_challenge`, state, provider).
+		Scan(&s.State, &s.Provider, &s.Verifier, &s.Nonce, &s.LinkUser, &s.Next, &s.ExpiresAt, &s.Invite, &s.AppChallenge)
+	return
+}
+
+func (r Repo) SaveAppCode(ctx context.Context, code, session, challenge string, expires time.Time) error {
+	_, err := r.DB.Exec(ctx, `with old as (delete from oauth_app_codes where expires_at < now())
+		insert into oauth_app_codes (code, session, challenge, expires_at) values ($1, $2, $3, $4)`, code, session, challenge, expires)
+	return err
+}
+
+func (r Repo) TakeAppCode(ctx context.Context, code string) (session, challenge string, err error) {
+	err = r.DB.QueryRow(ctx, `delete from oauth_app_codes where code = $1 and expires_at > now() returning session, challenge`, code).
+		Scan(&session, &challenge)
 	return
 }
 
