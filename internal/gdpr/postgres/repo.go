@@ -19,7 +19,7 @@ var documents = map[string]string{
 	"profile.json": `select row_to_json(x) from (select id, email, handle, display_name, bio, location, locale, created_at, verified_at, email_verified_at, invite_id,
 		posts_visibility, friends_visibility, location_visibility, requests_from
 		from users where id = $1) x`,
-	"posts.json":         `select coalesce(json_agg(x order by x.created_at), '[]') from (select id, target_type, target_id, body, shared_post_id, created_at, edited_at from posts where author_id = $1 and deleted_at is null) x`,
+	"posts.json":         `select coalesce(json_agg(x order by x.created_at), '[]') from (select id, target_type, target_id, body, shared_post_id, music_title, music_artist, created_at, edited_at from posts where author_id = $1 and deleted_at is null) x`,
 	"comments.json":      `select coalesce(json_agg(x order by x.created_at), '[]') from (select id, post_id, parent_id, body, created_at from comments where author_id = $1) x`,
 	"reactions.json":     `select coalesce(json_agg(x), '[]') from (select subject_type, subject_id, kind, created_at from reactions where user_id = $1) x`,
 	"friends.json":       `select coalesce(json_agg(x), '[]') from (select u.handle, u.display_name, f.status, f.created_at from friendships f join users u on u.id = case when f.requester_id = $1 then f.addressee_id else f.requester_id end where $1 in (f.requester_id, f.addressee_id)) x`,

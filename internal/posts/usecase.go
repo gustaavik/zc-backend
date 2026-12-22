@@ -2,6 +2,7 @@ package posts
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"regexp"
 	"slices"
@@ -13,6 +14,7 @@ import (
 type Service struct {
 	Repo   Repository
 	Notify core.Notifier
+	Tracks Tracks
 }
 
 const maxMedia = 10
@@ -65,6 +67,15 @@ func (s *Service) Create(ctx context.Context, p NewPost) (Post, error) {
 		} else if !ok {
 			return Post{}, core.Invalid("media_invalid")
 		}
+	}
+	if p.MusicID != nil {
+		t, err := s.Tracks.Track(ctx, *p.MusicID)
+		if errors.Is(err, core.ErrNotFound) {
+			return Post{}, core.Invalid("music_invalid")
+		} else if err != nil {
+			return Post{}, err
+		}
+		p.Music = &t // stored as given by the catalogue, not the client
 	}
 	var sharedAuthor string
 	if p.SharedPostID != nil {

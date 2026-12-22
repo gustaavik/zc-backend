@@ -44,6 +44,9 @@ type MediaRef struct {
 	Width, Height    *int
 }
 
+// Track is a song from the music catalogue, attached to a post. Cover is an image URL on the catalogue's CDN.
+type Track struct{ ID, Title, Artist, Cover string }
+
 // Page is keyset pagination: items older than Before (a UUIDv7 id), at most Limit.
 type Page struct {
 	Before *string

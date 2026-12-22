@@ -60,6 +60,9 @@ import (
 	"zencial/internal/moderation"
 	moderationhttp "zencial/internal/moderation/httpapi"
 	moderationpg "zencial/internal/moderation/postgres"
+	"zencial/internal/music"
+	"zencial/internal/music/deezer"
+	musichttp "zencial/internal/music/httpapi"
 	"zencial/internal/notifications"
 	notificationhttp "zencial/internal/notifications/httpapi"
 	notificationpg "zencial/internal/notifications/postgres"
@@ -199,7 +202,8 @@ func run() error {
 		r.Group(func(r chi.Router) {
 			r.Use(httpx.Require)
 			(&userhttp.Handler{Svc: &users.Service{Repo: userRepo}}).Routes(r)
-			(&posthttp.Handler{Svc: &posts.Service{Repo: postRepo, Notify: notify}}).Routes(r)
+			(&posthttp.Handler{Svc: &posts.Service{Repo: postRepo, Notify: notify, Tracks: deezer.Client{}}}).Routes(r)
+			(&musichttp.Handler{Svc: &music.Service{Catalog: deezer.Client{}}}).Routes(r)
 			(&friendhttp.Handler{Svc: &friends.Service{Repo: friendpg.Repo{DB: db}, Notify: notify}}).Routes(r)
 			(&communityhttp.Handler{Svc: &communities.Service{Repo: communityRepo}}).Routes(r)
 			(&eventhttp.Handler{Svc: &events.Service{Repo: eventRepo, Notify: notify}}).Routes(r)
