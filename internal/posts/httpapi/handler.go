@@ -164,6 +164,16 @@ type Post struct {
 	ShareCount   int            `json:"share_count"`
 	Shareable    bool           `json:"shareable"`
 	Shared       *shared        `json:"shared"`
+	Listing      *listing       `json:"listing"`
+}
+
+type listing struct {
+	ID         string  `json:"id"`
+	Title      string  `json:"title"`
+	PriceMinor int64   `json:"price_minor"`
+	Currency   string  `json:"currency"`
+	Status     string  `json:"status"`
+	CoverID    *string `json:"cover_id"`
 }
 
 type shared struct {
@@ -185,6 +195,9 @@ func PostOf(p posts.Post) Post {
 		j.Target = map[string]string{"id": p.Event.ID, "title": p.Event.Title}
 	case p.Wall != nil:
 		j.Target = httpx.UserOf(*p.Wall)
+	}
+	if l := p.Listing; l != nil {
+		j.Listing = &listing{l.ID, l.Title, l.PriceMinor, l.Currency, l.Status, l.CoverID}
 	}
 	if s := p.Shared; s != nil {
 		j.Shared = &shared{s.ID, s.Body, s.CreatedAt, httpx.UserOf(s.Author), httpx.MediaList(s.Media)}

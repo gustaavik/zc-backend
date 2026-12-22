@@ -18,9 +18,12 @@ type Listing struct {
 	Status                                  string // active, reserved, sold
 	CreatedAt                               time.Time
 	Seller                                  core.UserRef
-	SellerPayouts                           bool // the seller can be paid through Stripe
+	SellerPayouts                           bool           // the seller can be paid through Stripe
+	Communities                             []CommunityRef // the groups it's posted to that the viewer can see; only set by Get
 	Media                                   []core.MediaRef
 }
+
+type CommunityRef struct{ ID, Slug, Name string }
 
 // Buyable is true when the listing can be paid for in the app rather than arranged by message.
 func (l Listing) Buyable() bool { return l.Status == "active" && l.SellerPayouts && l.PriceMinor > 0 }
@@ -31,12 +34,14 @@ type ListingFields struct {
 	PriceMinor                                      *int64
 	Currency, Category, Condition, Location, Status *string
 	MediaIDs                                        []string
+	CommunityIDs                                    []string // set on create only; a listing's groups can't change
 }
 
 // ListingQuery filters listings. Sold items only show when filtering by Seller.
 type ListingQuery struct {
 	Q, Category, Seller string
-	Min, Max            int64 // minor units; Max 0 means no limit
+	Community, Viewer   string // a Community's listings show to Viewer if the group is public or they're a member
+	Min, Max            int64  // minor units; Max 0 means no limit
 	core.Page
 }
 
@@ -92,6 +97,9 @@ type ListingRepository interface {
 	SellerID(ctx context.Context, id string) (string, error)
 	HasOpenOrder(ctx context.Context, id string) (bool, error)
 	IsAdmin(ctx context.Context, user string) (bool, error)
+	// Communities lists the listing's groups that viewer can see: public ones, and private ones they're in.
+	Communities(ctx context.Context, viewer, id string) ([]CommunityRef, error)
+	MemberOfAll(ctx context.Context, user string, communityIDs []string) (bool, error)
 	Delete(ctx context.Context, id string) error
 }
 

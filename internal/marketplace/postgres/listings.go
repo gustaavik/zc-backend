@@ -43,7 +43,10 @@ func (r Listings) List(ctx context.Context, q marketplace.ListingQuery) ([]marke
 		and ($4 = '' or l.category = $4)
 		and (case when $5 = '' then l.status <> 'sold' else l.seller_id = nullif($5, '')::uuid end)
 		and l.price_minor between $6 and $7
-		order by l.id desc limit $2`, q.Before, q.Limit, q.Q, q.Category, q.Seller, q.Min, q.Max)
+		and ($8 = '' or exists (select 1 from listing_communities lc join communities c on c.id = lc.community_id
+			where lc.listing_id = l.id and lc.community_id = nullif($8, '')::uuid and
+			(c.visibility = 'public' or exists (select 1 from community_members m where m.community_id = c.id and m.user_id = nullif($9, '')::uuid and m.status = 'active'))))
+		order by l.id desc limit $2`, q.Before, q.Limit, q.Q, q.Category, q.Seller, q.Min, q.Max, q.Community, q.Viewer)
 }
 
 func (r Listings) Search(ctx context.Context, q string, limit int) ([]marketplace.Listing, error) {
@@ -82,6 +85,15 @@ func (r Listings) Create(ctx context.Context, seller string, f marketplace.Listi
 			returning id`, seller, f.Title, f.Description, f.PriceMinor, f.Currency, f.Category, f.Condition, f.Location).Scan(&id); err != nil {
 			return err
 		}
+		if _, err := tx.Exec(ctx, `insert into listing_communities (listing_id, community_id)
+			select $1, c from unnest($2::uuid[]) c on conflict do nothing`, id, f.CommunityIDs); err != nil {
+			return err
+		}
+		// One post per group puts the listing in its members' feeds; the embed carries the content.
+		if _, err := tx.Exec(ctx, `insert into posts (author_id, target_type, target_id, listing_id)
+			select $1, 'community', community_id, listing_id from listing_communities where listing_id = $2`, seller, id); err != nil {
+			return err
+		}
 		return setMedia(ctx, tx, id, f.MediaIDs)
 	})
 	return
@@ -117,7 +129,26 @@ func (r Listings) IsAdmin(ctx context.Context, user string) (ok bool, err error)
 	return
 }
 
+func (r Listings) Communities(ctx context.Context, viewer, id string) ([]marketplace.CommunityRef, error) {
+	return pg.List(ctx, r.DB, func(row pg.Row) (c marketplace.CommunityRef, err error) { return c, row.Scan(&c.ID, &c.Slug, &c.Name) },
+		`select c.id, c.slug, c.name from listing_communities lc join communities c on c.id = lc.community_id
+		where lc.listing_id = $2 and (c.visibility = 'public'
+			or exists (select 1 from community_members m where m.community_id = c.id and m.user_id = $1 and m.status = 'active'))
+		order by c.name`, viewer, id)
+}
+
+func (r Listings) MemberOfAll(ctx context.Context, user string, communityIDs []string) (ok bool, err error) {
+	err = r.DB.QueryRow(ctx, `select count(*) = cardinality(array(select distinct unnest($2::uuid[]))) from community_members
+		where community_id = any($2::uuid[]) and user_id = $1 and status = 'active'`, user, communityIDs).Scan(&ok)
+	return
+}
+
 func (r Listings) Delete(ctx context.Context, id string) error {
-	_, err := r.DB.Exec(ctx, `delete from listings where id = $1`, id)
-	return err
+	return r.DB.Tx(ctx, func(tx pg.DB) error {
+		if _, err := tx.Exec(ctx, `update posts set deleted_at = now() where listing_id = $1 and deleted_at is null`, id); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `delete from listings where id = $1`, id)
+		return err
+	})
 }

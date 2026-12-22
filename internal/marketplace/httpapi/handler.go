@@ -46,13 +46,13 @@ func one(w http.ResponseWriter, l marketplace.Listing, err error) error {
 	return httpx.OK(w, ListingOf(l))
 }
 
-// list filters: ?q, ?category, ?seller=<id>, ?min, ?max (minor units), ?before.
+// list filters: ?q, ?category, ?seller=<id>, ?community=<id>, ?min, ?max (minor units), ?before.
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) error {
 	q := r.URL.Query()
 	minP, _ := strconv.ParseInt(q.Get("min"), 10, 64)
 	maxP, _ := strconv.ParseInt(q.Get("max"), 10, 64)
 	ls, err := h.Listings.List(r.Context(), marketplace.ListingQuery{Q: q.Get("q"), Category: q.Get("category"), Seller: q.Get("seller"),
-		Min: minP, Max: maxP, Page: httpx.Page(r)})
+		Community: q.Get("community"), Viewer: httpx.Me(r), Min: minP, Max: maxP, Page: httpx.Page(r)})
 	if err != nil {
 		return err
 	}
@@ -60,15 +60,16 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) error {
 }
 
 type input struct {
-	Title       *string  `json:"title"`
-	Description *string  `json:"description"`
-	PriceMinor  *int64   `json:"price_minor"`
-	Currency    *string  `json:"currency"`
-	Category    *string  `json:"category"`
-	Condition   *string  `json:"condition"`
-	Location    *string  `json:"location"`
-	Status      *string  `json:"status"`
-	MediaIDs    []string `json:"media_ids"`
+	Title        *string  `json:"title"`
+	Description  *string  `json:"description"`
+	PriceMinor   *int64   `json:"price_minor"`
+	Currency     *string  `json:"currency"`
+	Category     *string  `json:"category"`
+	Condition    *string  `json:"condition"`
+	Location     *string  `json:"location"`
+	Status       *string  `json:"status"`
+	MediaIDs     []string `json:"media_ids"`
+	CommunityIDs []string `json:"community_ids"`
 }
 
 func (h *Handler) create(w http.ResponseWriter, r *http.Request) error {
@@ -81,7 +82,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (h *Handler) get(w http.ResponseWriter, r *http.Request) error {
-	l, err := h.Listings.Get(r.Context(), chi.URLParam(r, "id"))
+	l, err := h.Listings.Get(r.Context(), httpx.Me(r), chi.URLParam(r, "id"))
 	return one(w, l, err)
 }
 
@@ -184,11 +185,19 @@ type Listing struct {
 	Seller      httpx.User    `json:"seller"`
 	Media       []httpx.Media `json:"media"`
 	Buyable     bool          `json:"buyable"`
+	Communities []community   `json:"communities"`
+}
+
+type community struct {
+	ID   string `json:"id"`
+	Slug string `json:"slug"`
+	Name string `json:"name"`
 }
 
 func ListingOf(l marketplace.Listing) Listing {
 	return Listing{l.ID, l.Title, l.Description, l.PriceMinor, l.Currency, l.Category, l.Condition, l.Location, l.Status, l.CreatedAt,
-		httpx.UserOf(l.Seller), httpx.MediaList(l.Media), l.Buyable()}
+		httpx.UserOf(l.Seller), httpx.MediaList(l.Media), l.Buyable(),
+		httpx.Map(l.Communities, func(c marketplace.CommunityRef) community { return community(c) })}
 }
 
 type order struct {
