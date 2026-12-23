@@ -42,10 +42,11 @@ func TestInviteClaim(t *testing.T) {
 		pool.Exec(ctx, `delete from users where handle like 'inv\_%' || $1`, sfx)
 		pool.Exec(ctx, `delete from invites where id = $1`, inv.ID)
 	}()
-	invalid := func(err error) bool {
+	is := func(err error, code string) bool {
 		var e *core.Error
-		return errors.As(err, &e) && e.Code == "invite_invalid"
+		return errors.As(err, &e) && e.Code == code
 	}
+	invalid := func(err error) bool { return is(err, "invite_invalid") }
 
 	signup := func(email, handle string) error {
 		_, err := users.CreateUser(ctx, email+sfx+"@x.dk", "h", handle+sfx, "N", "da", code)
@@ -54,9 +55,12 @@ func TestInviteClaim(t *testing.T) {
 	if err := signup("inv_a", "inv_a"); err != nil {
 		t.Fatal(err)
 	}
-	// Taken email: the insert fails, so the use is given back.
-	if err := signup("inv_a", "inv_b"); err == nil || invalid(err) {
-		t.Fatalf("duplicate email: want a conflict, got %v", err)
+	// Taken email or handle: the insert fails, so the use is given back.
+	if err := signup("inv_a", "inv_b"); !is(err, "email_taken") {
+		t.Fatalf("duplicate email: want email_taken, got %v", err)
+	}
+	if err := signup("inv_b", "inv_a"); !is(err, "handle_taken") {
+		t.Fatalf("duplicate handle: want handle_taken, got %v", err)
 	}
 	if err := signup("inv_c", "inv_c"); err != nil {
 		t.Fatalf("second use: %v", err)

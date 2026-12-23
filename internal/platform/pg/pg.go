@@ -78,6 +78,12 @@ func Err(err error) error {
 	case errors.Is(err, pgx.ErrNoRows):
 		return core.ErrNotFound
 	case errors.As(err, &pg) && pg.Code == "23505":
+		switch pg.ConstraintName { // signup asks for both, so say which one
+		case "users_email_key":
+			return core.Conflict("email_taken")
+		case "users_handle_key":
+			return core.Conflict("handle_taken")
+		}
 		return core.Conflict("taken")
 	case errors.As(err, &pg) && (pg.Code == "23514" || pg.Code == "23503" || pg.Code == "22P02" || pg.Code == "22001"):
 		return core.Invalid("invalid")

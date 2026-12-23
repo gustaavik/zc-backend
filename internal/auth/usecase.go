@@ -66,7 +66,7 @@ func (s *Service) Signup(ctx context.Context, in Signup) (token string, err erro
 	}
 	id, err := s.Repo.CreateUser(ctx, in.Email, HashPassword(in.Password), in.Handle, in.DisplayName, in.Locale, invite)
 	if err != nil {
-		return "", err // email or handle in use → conflict "taken"
+		return "", err // conflict "email_taken" or "handle_taken"
 	}
 	// A mail outage mustn't block signup: the user can ask for a new link from the banner.
 	go func() {
