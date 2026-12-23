@@ -164,6 +164,17 @@ func (r Repo) CommunityMembers(ctx context.Context, community string) ([]string,
 	return pg.Strings(ctx, r.DB, `select user_id from community_members where community_id = $1 and status = 'active'`, community)
 }
 
+// PollReminders reads who has been reminded from their notifications, so a restart neither repeats nor skips anyone.
+func (r Repo) PollReminders(ctx context.Context) ([]posts.PollReminder, error) {
+	return pg.List(ctx, r.DB, func(row pg.Row) (x posts.PollReminder, err error) {
+		return x, row.Scan(&x.PostID, &x.AuthorID, &x.UserID)
+	}, `select p.id, p.author_id, m.user_id from polls l join posts p on p.id = l.post_id
+		join community_members m on m.community_id = p.target_id and m.status = 'active' and m.user_id <> p.author_id
+		where l.ends_at > now() and l.ends_at <= now() + interval '1 day'
+		and not exists (select 1 from poll_votes v where v.post_id = p.id and v.user_id = m.user_id)
+		and not exists (select 1 from notifications n where n.user_id = m.user_id and n.kind = 'poll_ending' and n.subject_id = p.id)`)
+}
+
 func (r Repo) Vote(ctx context.Context, user, postID string, choice int) (bool, error) {
 	n, err := r.DB.Exec(ctx, `insert into poll_votes (post_id, user_id, choice)
 		select post_id, $2, $3 from polls where post_id = $1 and ends_at > now()

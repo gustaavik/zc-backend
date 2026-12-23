@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"zencial/internal/core"
+	notificationpg "zencial/internal/notifications/postgres"
 	"zencial/internal/platform/pg"
 	"zencial/internal/posts"
 	"zencial/internal/posts/postgres"
@@ -97,6 +99,33 @@ func TestPolls(t *testing.T) {
 		t.Fatalf("poll %+v", p.Poll)
 	}
 
+	reminded := func(want ...string) {
+		t.Helper()
+		due, err := svc.Repo.PollReminders(ctx)
+		must(err)
+		var got []string
+		for _, r := range due {
+			if r.PostID == p.ID { // other tests share the database
+				got = append(got, r.UserID)
+			}
+		}
+		slices.Sort(got)
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Errorf("reminders due to %v, want %v", got, want)
+		}
+	}
+	late := user("lat")
+	_, err = pool.Exec(ctx, `insert into community_members (community_id, user_id) values ($1, $2)`, club, late)
+	must(err)
+	reminded() // a week left
+	_, err = pool.Exec(ctx, `update polls set ends_at = now() + interval '23 hours' where post_id = $1`, p.ID)
+	must(err)
+	reminded(fan, late) // not the author, nor someone who isn't let in
+	_, _, err = notificationpg.Repo{DB: pg.New(pool)}.Insert(ctx, late, owner, "poll_ending", "post", p.ID)
+	must(err)
+	reminded(fan)
+
 	votes := func(p posts.Post, choice int, want ...int) {
 		t.Helper()
 		if !reflect.DeepEqual(p.Poll.Votes, want) || p.Poll.MyChoice == nil || *p.Poll.MyChoice != choice {
@@ -106,6 +135,7 @@ func TestPolls(t *testing.T) {
 	p, err = svc.Vote(ctx, fan, p.ID, 2)
 	must(err)
 	votes(p, 2, 0, 0, 1)
+	reminded() // voted, or already told
 	p, err = svc.Vote(ctx, owner, p.ID, 0)
 	must(err)
 	votes(p, 0, 1, 0, 1)

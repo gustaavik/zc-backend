@@ -181,6 +181,8 @@ func run() error {
 	go mediaSvc.RunCleanup(ctx)
 
 	userRepo, postRepo, communityRepo, eventRepo := userpg.Repo{DB: db}, postpg.Repo{DB: db}, communitypg.Repo{DB: db}, eventpg.Repo{DB: db}
+	postSvc := &posts.Service{Repo: postRepo, Notify: notify, Tracks: deezer.Client{}}
+	go postSvc.RunReminders(ctx)
 	listingRepo := marketpg.Listings{DB: db}
 	listingSvc := &marketplace.ListingService{Repo: listingRepo}
 	var paymentSvc *marketplace.PaymentService
@@ -249,7 +251,7 @@ func run() error {
 				members.Routes(r)
 			}
 			(&userhttp.Handler{Svc: &users.Service{Repo: userRepo}}).Routes(r)
-			(&posthttp.Handler{Svc: &posts.Service{Repo: postRepo, Notify: notify, Tracks: deezer.Client{}}}).Routes(r)
+			(&posthttp.Handler{Svc: postSvc}).Routes(r)
 			(&musichttp.Handler{Svc: &music.Service{Catalog: deezer.Client{}}}).Routes(r)
 			(&friendhttp.Handler{Svc: &friends.Service{Repo: friendpg.Repo{DB: db}, Notify: notify}}).Routes(r)
 			(&communityhttp.Handler{Svc: &communities.Service{Repo: communityRepo}}).Routes(r)

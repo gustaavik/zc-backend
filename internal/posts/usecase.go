@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"zencial/internal/core"
@@ -138,6 +139,26 @@ func (s *Service) notifyPoll(ctx context.Context, author, community, postID stri
 	for _, id := range ids {
 		if id != author {
 			s.Notify.Notify(ctx, id, author, "poll", "post", postID)
+		}
+	}
+}
+
+// RunReminders reminds members once, in the last day of a poll they haven't voted in. It checks every hour.
+func (s *Service) RunReminders(ctx context.Context) {
+	t := time.NewTicker(time.Hour)
+	defer t.Stop()
+	for {
+		due, err := s.Repo.PollReminders(ctx)
+		if err != nil && !errors.Is(err, context.Canceled) {
+			slog.Error("poll reminders failed", "err", err)
+		}
+		for _, r := range due {
+			s.Notify.Notify(ctx, r.UserID, r.AuthorID, "poll_ending", "post", r.PostID)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
 		}
 	}
 }
