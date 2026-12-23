@@ -18,6 +18,8 @@ func (h *Handler) Routes(r chi.Router) {
 	r.With(httpx.Limit(rate.Every(time.Minute), 10, httpx.Me)).Post("/reports", httpx.Handler(h.report).ServeHTTP)
 	r.Get("/admin/reports", httpx.Handler(h.queue).ServeHTTP)
 	r.Post("/admin/reports/{id}", httpx.Handler(h.resolve).ServeHTTP)
+	r.Post("/admin/users/{id}/revoke", h.setAccess(true))
+	r.Delete("/admin/users/{id}/revoke", h.setAccess(false))
 }
 
 func (h *Handler) report(w http.ResponseWriter, r *http.Request) error {
@@ -46,9 +48,11 @@ type report struct {
 }
 
 type preview struct {
-	Text   string  `json:"text"`
-	Author string  `json:"author"`
-	Link   *string `json:"link"`
+	Text     string  `json:"text"`
+	Author   string  `json:"author"`
+	Link     *string `json:"link"`
+	AuthorID string  `json:"author_id"`
+	Revoked  bool    `json:"revoked"`
 }
 
 func (h *Handler) queue(w http.ResponseWriter, r *http.Request) error {
@@ -59,7 +63,7 @@ func (h *Handler) queue(w http.ResponseWriter, r *http.Request) error {
 	return httpx.OK(w, httpx.Map(rs, func(x moderation.Report) report {
 		j := report{x.ID, x.SubjectType, x.SubjectID, x.Reason, x.CreatedAt, httpx.UserOf(x.Reporter), nil}
 		if p := x.Subject; p != nil {
-			j.Subject = &preview{p.Text, p.Author, p.Link}
+			j.Subject = &preview{p.Text, p.Author, p.Link, p.AuthorID, p.Revoked}
 		}
 		return j
 	}))
@@ -74,4 +78,13 @@ func (h *Handler) resolve(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	return httpx.NoContent(w)
+}
+
+func (h *Handler) setAccess(revoked bool) http.HandlerFunc {
+	return httpx.Handler(func(w http.ResponseWriter, r *http.Request) error {
+		if err := h.Svc.SetAccess(r.Context(), httpx.Me(r), chi.URLParam(r, "id"), revoked); err != nil {
+			return err
+		}
+		return httpx.NoContent(w)
+	}).ServeHTTP
 }

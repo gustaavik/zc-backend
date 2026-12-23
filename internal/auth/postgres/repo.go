@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"zencial/internal/auth"
+	"zencial/internal/core"
 	invitespg "zencial/internal/invites/postgres"
 	"zencial/internal/platform/pg"
 )
@@ -38,13 +39,18 @@ func (r Repo) UserByEmail(ctx context.Context, email string) (id, hash string, e
 func (r Repo) CreateSession(ctx context.Context, h []byte, userID string, exp time.Time) error {
 	// Every login sweeps all expired sessions, so those of people who never come back go too.
 	// shortcut: no index on expires_at; add one if sessions grow past ~100k rows.
-	_, err := r.DB.Exec(ctx, `with old as (delete from sessions where expires_at < now())
-		insert into sessions (token_hash, user_id, expires_at) values ($1, $2, $3)`, h, userID, exp)
+	n, err := r.DB.Exec(ctx, `with old as (delete from sessions where expires_at < now())
+		insert into sessions (token_hash, user_id, expires_at)
+		select $1, id, $3 from users where id = $2 and access_revoked_at is null`, h, userID, exp)
+	if err == nil && n == 0 {
+		return core.Invalid("access_revoked")
+	}
 	return err
 }
 
 func (r Repo) SessionUser(ctx context.Context, h []byte) (id string, err error) {
-	err = r.DB.QueryRow(ctx, `select user_id from sessions where token_hash = $1 and expires_at > now()`, h).Scan(&id)
+	err = r.DB.QueryRow(ctx, `select s.user_id from sessions s join users u on u.id = s.user_id
+		where s.token_hash = $1 and s.expires_at > now() and u.access_revoked_at is null`, h).Scan(&id)
 	return
 }
 

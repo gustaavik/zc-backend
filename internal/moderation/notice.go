@@ -82,3 +82,17 @@ func (s *Service) decision(locale, stype string, removed bool) (subject, body st
 	return "Zencial: din anmeldelse", fmt.Sprintf("Tak, fordi du anmeldte %s på Zencial. En moderator har gennemgået det. %s\n\n%s\n",
 		kind(locale, stype), outcome, s.redress(locale))
 }
+
+// closed is the statement of reasons (DSA art. 17) to someone whose access is revoked for their name.
+func (s *Service) closed(locale string) (subject, body string) {
+	if locale == "en" {
+		return "Zencial: your access was revoked", fmt.Sprintf(
+			"You can no longer log in to Zencial, and your profile and name are hidden. A moderator found that your name or username breaks our terms.\n\n"+
+				"Ground: Zencial's terms, \"Not allowed\" (%s/terms). The decision was made by a person, not automatically.\n\n%s\n",
+			s.BaseURL, s.redress(locale))
+	}
+	return "Zencial: din adgang er lukket", fmt.Sprintf(
+		"Du kan ikke længere logge ind på Zencial, og din profil og dit navn er skjult. En moderator vurderede, at dit navn eller brugernavn bryder vores vilkår.\n\n"+
+			"Grundlag: Zencials vilkår, \"Ikke tilladt\" (%s/terms). Afgørelsen er truffet af et menneske, ikke automatisk.\n\n%s\n",
+		s.BaseURL, s.redress(locale))
+}

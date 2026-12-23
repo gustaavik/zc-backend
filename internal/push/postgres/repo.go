@@ -27,7 +27,8 @@ func (r Repo) Delete(ctx context.Context, user, endpoint string) error {
 func (r Repo) ForUser(ctx context.Context, user string) ([]push.Subscription, error) {
 	return pg.List(ctx, r.DB, func(row pg.Row) (s push.Subscription, err error) {
 		return s, row.Scan(&s.Endpoint, &s.P256dh, &s.Auth)
-	}, `select endpoint, p256dh, auth from push_subscriptions where user_id = $1`, user)
+	}, `select endpoint, p256dh, auth from push_subscriptions
+		where user_id = (select id from users where id = $1 and access_revoked_at is null)`, user)
 }
 
 func (r Repo) Forget(ctx context.Context, endpoint string) error {

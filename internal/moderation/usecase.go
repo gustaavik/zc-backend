@@ -2,6 +2,7 @@ package moderation
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
 
@@ -15,6 +16,8 @@ type Service struct {
 	Mail    Mailer // nil sends nothing
 	BaseURL string
 	Contact string // where users contest a decision (DSA art. 12)
+	// Disconnect ends the user's live connections when their access is revoked; nil does nothing.
+	Disconnect func(userID string)
 }
 
 func (s *Service) Report(ctx context.Context, reporter, subjectType, subjectID, reason string) error {
@@ -73,6 +76,37 @@ func (s *Service) Resolve(ctx context.Context, admin, reportID, action string) e
 	}
 	if s.Mail != nil {
 		go s.inform(stype, status == "resolved", author, notices)
+	}
+	return nil
+}
+
+// SetAccess closes a user's account to them because of their name, telling them why, or opens it again.
+func (s *Service) SetAccess(ctx context.Context, admin, user string, revoked bool) error {
+	if err := s.admin(ctx, admin); err != nil {
+		return err
+	}
+	if target, err := s.Repo.IsAdmin(ctx, user); err != nil {
+		return err
+	} else if target {
+		return core.Invalid("revoke_admin")
+	}
+	c, err := s.Repo.SetAccess(ctx, user, revoked)
+	if errors.Is(err, core.ErrNotFound) {
+		return nil // already so: don't mail twice
+	}
+	if err != nil || !revoked {
+		return err
+	}
+	if s.Disconnect != nil {
+		s.Disconnect(user)
+	}
+	if s.Mail != nil {
+		go func() {
+			subject, body := s.closed(c.Locale)
+			if err := s.Mail.Send(c.Email, subject, body); err != nil {
+				slog.Error("moderation email failed", "err", err)
+			}
+		}()
 	}
 	return nil
 }

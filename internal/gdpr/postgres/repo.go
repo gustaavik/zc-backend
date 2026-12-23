@@ -17,7 +17,7 @@ var _ gdpr.Repository = Repo{}
 // documents: each is one query returning JSON for user $1.
 var documents = map[string]string{
 	"profile.json": `select row_to_json(x) from (select id, email, handle, display_name, bio, location, locale, created_at, verified_at, email_verified_at, invite_id,
-		posts_visibility, friends_visibility, location_visibility, requests_from, stripe_account_id, stripe_payouts_enabled, supporter_until, show_supporter
+		posts_visibility, friends_visibility, location_visibility, requests_from, stripe_account_id, stripe_payouts_enabled, supporter_until, show_supporter, access_revoked_at
 		from users where id = $1) x`,
 	"posts.json":         `select coalesce(json_agg(x order by x.created_at), '[]') from (select id, target_type, target_id, body, shared_post_id, music_title, music_artist, created_at, edited_at, (select l.options from polls l where l.post_id = posts.id) as poll_options from posts where author_id = $1 and deleted_at is null) x`,
 	"comments.json":      `select coalesce(json_agg(x order by x.created_at), '[]') from (select id, post_id, parent_id, body, created_at from comments where author_id = $1) x`,

@@ -12,9 +12,11 @@ func Contains(param string) string {
 	return `'%' || replace(replace(replace(` + param + `, '\', '\\'), '%', '\%'), '_', '\_') || '%'`
 }
 
-// UserCols selects the columns of a core.UserRef from users aliased a.
+// UserCols selects the columns of a core.UserRef from users aliased a. Someone whose access is revoked for their
+// name shows without it; the stand-in handle has a dash, so no account can ever have it.
 func UserCols(a string) string {
-	return strings.ReplaceAll(`a.id, a.handle, a.display_name, a.avatar_id, a.verified_at is not null, `, "a.", a+".") + Supporter(a)
+	return strings.ReplaceAll(`a.id, case when a.access_revoked_at is null then a.handle else 'hidden-user' end,
+		case when a.access_revoked_at is null then a.display_name else 'Skjult / Hidden' end, a.avatar_id, a.verified_at is not null, `, "a.", a+".") + Supporter(a)
 }
 
 // Supporter is true when user a (users aliased a) has a paid membership and shows it.

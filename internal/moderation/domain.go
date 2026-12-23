@@ -19,6 +19,8 @@ type Report struct {
 type Preview struct {
 	Text, Author string
 	Link         *string
+	AuthorID     string
+	Revoked      bool // the author's access is revoked
 }
 
 type Repository interface {
@@ -31,6 +33,8 @@ type Repository interface {
 	// Close resolves every open report about the same thing.
 	Close(ctx context.Context, subjectType, subjectID, by, status string) error
 	IsAdmin(ctx context.Context, user string) (bool, error)
+	// SetAccess revokes or restores a user's access; core.ErrNotFound when it already is that way.
+	SetAccess(ctx context.Context, user string, revoked bool) (Contact, error)
 	// Parties returns who wrote the subject (nil when it's gone) and the open reports about it.
 	Parties(ctx context.Context, subjectType, subjectID string) (author *Contact, notices []Notice, err error)
 }

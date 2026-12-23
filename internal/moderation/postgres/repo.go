@@ -33,14 +33,16 @@ const preview = `left join lateral (
 
 func (r Repo) Open(ctx context.Context) ([]moderation.Report, error) {
 	return pg.List(ctx, r.DB, func(row pg.Row) (x moderation.Report, err error) {
-		var text, author, link *string
+		var text, author, link, authorID *string
+		var revoked bool
 		dest := append([]any{&x.ID, &x.SubjectType, &x.SubjectID, &x.Reason, &x.CreatedAt}, pg.UserDest(&x.Reporter)...)
-		if err = row.Scan(append(dest, &text, &author, &link)...); err == nil && author != nil {
-			x.Subject = &moderation.Preview{Text: *text, Author: *author, Link: link}
+		if err = row.Scan(append(dest, &text, &author, &link, &authorID, &revoked)...); err == nil && authorID != nil {
+			x.Subject = &moderation.Preview{Text: *text, Author: *author, Link: link, AuthorID: *authorID, Revoked: revoked}
 		}
 		return
-	}, `select r.id, r.subject_type, r.subject_id, r.reason, r.created_at, `+pg.UserCols("ru")+`, s.text, s.author, s.link
+	}, `select r.id, r.subject_type, r.subject_id, r.reason, r.created_at, `+pg.UserCols("ru")+`, s.text, s.author, s.link, au.id, au.access_revoked_at is not null
 		from reports r join users ru on ru.id = r.reporter_id `+preview+`
+		left join users au on au.handle = s.author::citext
 		where r.status = 'open' order by r.created_at limit 100`)
 }
 
@@ -127,4 +129,10 @@ func (r Repo) Parties(ctx context.Context, stype, sid string) (author *moderatio
 	}, `select u.email::text, u.locale, r.reason from reports r join users u on u.id = r.reporter_id
 		where r.subject_type = $1 and r.subject_id = $2 and r.status = 'open' order by r.created_at`, stype, sid)
 	return author, notices, err
+}
+
+func (r Repo) SetAccess(ctx context.Context, user string, revoked bool) (c moderation.Contact, err error) {
+	err = r.DB.QueryRow(ctx, `update users set access_revoked_at = case when $2 then now() end
+		where id = $1 and (access_revoked_at is not null) <> $2 returning email::text, locale`, user, revoked).Scan(&c.Email, &c.Locale)
+	return
 }

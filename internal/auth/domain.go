@@ -23,6 +23,7 @@ type Repository interface {
 	CreateUser(ctx context.Context, email, hash, handle, name, locale, invite string) (string, error)
 	// UserByEmail returns core.ErrNotFound for unknown emails; hash is "" for social-only accounts.
 	UserByEmail(ctx context.Context, email string) (id, hash string, err error)
+	// CreateSession returns core.Invalid("access_revoked") when a moderator closed the account; SessionUser then finds nobody.
 	CreateSession(ctx context.Context, tokenHash []byte, userID string, exp time.Time) error
 	SessionUser(ctx context.Context, tokenHash []byte) (string, error)
 	DeleteSession(ctx context.Context, tokenHash []byte) error
