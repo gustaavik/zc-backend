@@ -34,7 +34,29 @@ func scan(row pg.Row) (x invites.Invite, err error) {
 }
 
 func (r Repo) List(ctx context.Context) ([]invites.Invite, error) {
-	return pg.List(ctx, r.DB, scan, `select `+cols+` from invites order by created_at desc limit 200`)
+	xs, err := pg.List(ctx, r.DB, scan, `select `+cols+` from invites order by created_at desc limit 200`)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, len(xs))
+	for i, x := range xs {
+		ids[i] = x.ID
+	}
+	type signup struct {
+		invite string
+		u      core.UserRef
+	}
+	ss, err := pg.List(ctx, r.DB, func(row pg.Row) (s signup, err error) {
+		return s, row.Scan(append([]any{&s.invite}, pg.UserDest(&s.u)...)...)
+	}, `select u.invite_id, `+pg.UserCols("u")+` from users u where u.invite_id = any($1::uuid[]) order by u.created_at`, ids)
+	byInvite := map[string][]core.UserRef{}
+	for _, s := range ss {
+		byInvite[s.invite] = append(byInvite[s.invite], s.u)
+	}
+	for i := range xs {
+		xs[i].Signups = byInvite[xs[i].ID]
+	}
+	return xs, err
 }
 
 func (r Repo) Create(ctx context.Context, by string, in invites.Invite) (invites.Invite, error) {

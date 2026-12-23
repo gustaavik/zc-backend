@@ -4,6 +4,8 @@ package invites
 import (
 	"context"
 	"time"
+
+	"zencial/internal/core"
 )
 
 type Invite struct {
@@ -11,6 +13,7 @@ type Invite struct {
 	MaxUses, Uses        int
 	ExpiresAt, RevokedAt *time.Time
 	CreatedAt            time.Time
+	Signups              []core.UserRef // oldest first; deleted accounts are gone, so it can be shorter than Uses
 }
 
 type Repository interface {

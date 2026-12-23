@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -79,5 +80,20 @@ func TestInviteClaim(t *testing.T) {
 	pool.QueryRow(ctx, `select uses from invites where id = $1`, inv.ID).Scan(&uses)
 	if uses != 2 {
 		t.Fatalf("uses = %d, want 2", uses)
+	}
+	all, err := repo.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, x := range all {
+		if x.ID == inv.ID {
+			for _, u := range x.Signups {
+				got = append(got, u.Handle)
+			}
+		}
+	}
+	if want := []string{"inv_a" + sfx, "inv_c" + sfx}; !slices.Equal(got, want) {
+		t.Fatalf("signups = %v, want %v", got, want)
 	}
 }
