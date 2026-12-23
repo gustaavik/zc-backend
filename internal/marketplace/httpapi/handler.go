@@ -211,6 +211,7 @@ type order struct {
 	ShippedAt     *time.Time  `json:"shipped_at"`
 	CompletedAt   *time.Time  `json:"completed_at"`
 	AutoReleaseAt *time.Time  `json:"auto_release_at"`
+	AutoRefundAt  *time.Time  `json:"auto_refund_at"`
 	Role          string      `json:"role"`
 	Listing       listingRef  `json:"listing"`
 	Buyer         *httpx.User `json:"buyer"`
@@ -224,6 +225,6 @@ type listingRef struct {
 }
 
 func orderOf(o marketplace.Order, viewer string) order {
-	return order{o.ID, o.Status, o.AmountMinor, o.FeeMinor, o.Currency, o.CreatedAt, o.PaidAt, o.ShippedAt, o.CompletedAt, o.AutoReleaseAt(),
+	return order{o.ID, o.Status, o.AmountMinor, o.FeeMinor, o.Currency, o.CreatedAt, o.PaidAt, o.ShippedAt, o.CompletedAt, o.AutoReleaseAt(), o.AutoRefundAt(),
 		o.RoleOf(viewer), listingRef{o.ListingID, o.Title, httpx.MediaList(o.ListingMedia)}, httpx.UserOrNil(o.Buyer), httpx.UserOrNil(o.Seller)}
 }

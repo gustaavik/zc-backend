@@ -8,7 +8,7 @@ import (
 	"zencial/internal/platform/pg"
 )
 
-type Repo struct{ DB pg.DB }
+type Repo struct{ pg.DB } // embedded for IsAdmin
 
 var _ analytics.Repository = Repo{}
 
@@ -26,8 +26,8 @@ func (r Repo) Stats(ctx context.Context) (s analytics.Stats, err error) {
 		(select count(*) from messages where created_at > now() - interval '30 days'),
 		(select count(*) from posts where deleted_at is null),
 		(select count(*) from posts where deleted_at is null and created_at > now() - interval '30 days'),
-		(select count(*) from comments where deleted_at is null),
-		(select count(*) from comments where deleted_at is null and created_at > now() - interval '30 days')`).Scan(
+		(select count(*) from comments),
+		(select count(*) from comments where created_at > now() - interval '30 days')`).Scan(
 		&s.Users, &s.Users7d, &s.Users30d, &s.Active1d, &s.Active7d, &s.Active30d, &s.AvgMinutes,
 		&s.Messages, &s.Messages7d, &s.Messages30d, &s.Posts, &s.Posts30d, &s.Comments, &s.Comments30d)
 	if err != nil {
@@ -56,9 +56,4 @@ func (r Repo) Record(ctx context.Context, users []string) error {
 func (r Repo) Prune(ctx context.Context) error {
 	_, err := r.DB.Exec(ctx, `delete from user_activity where day <= current_date - 30`)
 	return err
-}
-
-func (r Repo) IsAdmin(ctx context.Context, user string) (ok bool, err error) {
-	err = r.DB.QueryRow(ctx, `select is_admin from users where id = $1`, user).Scan(&ok)
-	return
 }

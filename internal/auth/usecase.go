@@ -23,6 +23,8 @@ type Service struct {
 	Mail       Mailer
 	BaseURL    string
 	InviteOnly bool // beta: a new account needs an invite code
+	// Disconnect ends the user's live connections after a password reset; nil does nothing.
+	Disconnect func(userID string)
 }
 
 var handleRe = regexp.MustCompile(`^[A-Za-z0-9_]{3,30}$`)
@@ -165,7 +167,13 @@ func (s *Service) ResetPassword(ctx context.Context, token, password string) err
 	if err != nil {
 		return err
 	}
-	return s.Repo.SetPassword(ctx, id, HashPassword(password))
+	if err := s.Repo.SetPassword(ctx, id, HashPassword(password)); err != nil {
+		return err
+	}
+	if s.Disconnect != nil {
+		s.Disconnect(id)
+	}
+	return nil
 }
 
 func newToken() string {

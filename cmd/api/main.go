@@ -157,7 +157,7 @@ func run() error {
 	go tracker.Run(ctx)
 
 	inviteOnly := os.Getenv("INVITE_ONLY") == "true"
-	authSvc := &auth.Service{Repo: authpg.Repo{DB: db}, BaseURL: baseURL, InviteOnly: inviteOnly,
+	authSvc := &auth.Service{Repo: authpg.Repo{DB: db}, BaseURL: baseURL, InviteOnly: inviteOnly, Disconnect: hub.Close,
 		Mail: mail.SMTP{Addr: env("SMTP_ADDR", "localhost:2525"), User: os.Getenv("SMTP_USER"), Pass: os.Getenv("SMTP_PASS"),
 			From: env("MAIL_FROM", "Zencial <no-reply@zencial.net>")}}
 	oauthSvc := &oauth.Service{Repo: oauthpg.Repo{DB: db}, Sessions: authSvc, InviteOnly: inviteOnly, Providers: oidc.Discover(ctx, baseURL, []oidc.Config{
@@ -183,7 +183,7 @@ func run() error {
 		paymentSvc = &marketplace.PaymentService{Orders: marketpg.Orders{DB: db}, Listings: listingRepo, Notify: notify,
 			Gateway: stripe.Gateway{Client: stripeapi.NewClient(key), WebhookSecret: os.Getenv("STRIPE_WEBHOOK_SECRET")},
 			BaseURL: baseURL, FeePercent: fee}
-		go paymentSvc.RunAutoRelease(ctx)
+		go paymentSvc.RunDeadlines(ctx)
 	}
 	market := &markethttp.Handler{Listings: listingSvc, Payments: paymentSvc}
 
@@ -233,7 +233,9 @@ func run() error {
 	srv := &http.Server{Addr: env("ADDR", ":8080"), Handler: r, ReadHeaderTimeout: 10 * time.Second}
 	metrics := &http.Server{Addr: env("METRICS_ADDR", ":9091"), Handler: promhttp.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	go metrics.ListenAndServe()
+	drained := make(chan struct{})
 	go func() {
+		defer close(drained)
 		<-ctx.Done()
 		sctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
@@ -244,6 +246,7 @@ func run() error {
 	if err := srv.ListenAndServe(); err != http.ErrServerClosed {
 		return err
 	}
+	<-drained // ListenAndServe returns when Shutdown starts; the last requests are still running
 	return nil
 }
 
@@ -304,7 +307,7 @@ func fromCloudflare(ip string) bool {
 func sameOrigin(host string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			// OAuth callbacks are cross-site POSTs (Apple form_post); the one-time state protects them.
+			// OAuth callbacks are cross-site POSTs (Apple form_post); the state cookie protects them.
 			if o := r.Header.Get("Origin"); o != "" && r.Method != http.MethodGet && r.Method != http.MethodHead && !strings.HasSuffix(r.URL.Path, "/callback") {
 				if u, err := url.Parse(o); err != nil || u.Host != host {
 					httpx.Fail(w, r, core.ErrForbidden)

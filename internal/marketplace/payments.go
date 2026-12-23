@@ -69,7 +69,10 @@ func (s *PaymentService) Buy(ctx context.Context, buyer, listingID string) (orde
 		ExpiresAt:  time.Now().Add(30 * time.Minute),
 		SuccessURL: s.BaseURL + "/marketplace/orders/" + orderID + "?paid=1", CancelURL: s.BaseURL + "/marketplace/" + l.ID})
 	if err != nil {
-		s.Orders.Cancel(ctx, orderID)
+		// Even when the buyer has left: without a checkout, no expiry event would free the listing.
+		if err := s.Orders.Cancel(context.WithoutCancel(ctx), orderID); err != nil {
+			slog.Error("cancel after failed checkout", "order", orderID, "err", err) // the hourly job retries
+		}
 		return "", "", err
 	}
 	return orderID, url, s.Orders.SetCheckout(ctx, orderID, session)
@@ -84,7 +87,7 @@ func (s *PaymentService) Get(ctx context.Context, user, id string) (Order, error
 	return s.Orders.Get(ctx, user, id)
 }
 
-const system = "" // the automatic release job acts as nobody
+const system = "" // the hourly deadlines job acts as nobody
 
 // transition locks the order, checks who may act and from which status, then runs fn in the same transaction.
 func (s *PaymentService) transition(ctx context.Context, id, user, role string, from []string, fn func(OrderRepository, LockedOrder) error) error {
@@ -212,24 +215,55 @@ func apply(ctx context.Context, tx OrderRepository, ev PaymentEvent) (*LockedOrd
 	return nil, nil
 }
 
-// RunAutoRelease pays sellers for orders shipped more than AutoRelease ago without a complaint.
-func (s *PaymentService) RunAutoRelease(ctx context.Context) {
+// refundUnshipped gives the buyer the money back when the seller never shipped.
+func (s *PaymentService) refundUnshipped(ctx context.Context, id string) error {
+	var o LockedOrder
+	err := s.transition(ctx, id, system, "system", []string{"paid"}, func(tx OrderRepository, locked LockedOrder) error {
+		o = locked
+		if err := s.Gateway.Refund(ctx, o.ID, o.PaymentIntent); err != nil {
+			return err
+		}
+		return tx.Refund(ctx, o)
+	})
+	if err != nil {
+		return err
+	}
+	s.Notify.Notify(ctx, o.BuyerID, o.SellerID, "order", "order", id)
+	s.Notify.Notify(ctx, o.SellerID, o.BuyerID, "order", "order", id)
+	return nil
+}
+
+// RunDeadlines moves orders nobody acted on, hourly: it pays sellers AutoRelease after shipping, refunds buyers
+// AutoRefund after paying for something never shipped, and frees listings held by a checkout that never started.
+func (s *PaymentService) RunDeadlines(ctx context.Context) {
 	t := time.NewTicker(time.Hour)
 	defer t.Stop()
 	for {
-		ids, err := s.Orders.ShippedBefore(ctx, time.Now().Add(-AutoRelease))
-		if err != nil && !errors.Is(err, context.Canceled) {
-			slog.Error("auto release query failed", "err", err)
-		}
-		for _, id := range ids {
-			if err := s.release(ctx, id, system); err != nil {
-				slog.Error("auto release failed", "order", id, "err", err)
-			}
-		}
+		s.deadlines(ctx, time.Now())
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
 		}
 	}
+}
+
+func (s *PaymentService) deadlines(ctx context.Context, now time.Time) {
+	if err := s.Orders.CancelStale(ctx, now.Add(-time.Hour)); err != nil && !errors.Is(err, context.Canceled) {
+		slog.Error("cancel stale orders failed", "err", err)
+	}
+	each := func(what string, ids []string, err error, act func(id string) error) {
+		if err != nil && !errors.Is(err, context.Canceled) {
+			slog.Error(what+" query failed", "err", err)
+		}
+		for _, id := range ids {
+			if err := act(id); err != nil {
+				slog.Error(what+" failed", "order", id, "err", err)
+			}
+		}
+	}
+	ids, err := s.Orders.ShippedBefore(ctx, now.Add(-AutoRelease))
+	each("auto release", ids, err, func(id string) error { return s.release(ctx, id, system) })
+	ids, err = s.Orders.UnshippedSince(ctx, now.Add(-AutoRefund))
+	each("auto refund", ids, err, func(id string) error { return s.refundUnshipped(ctx, id) })
 }

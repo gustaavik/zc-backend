@@ -28,6 +28,7 @@ type Attendee struct {
 }
 
 // Fields is a new event or a partial edit; nil fields stay. An empty CoverID removes the cover.
+// A nil EndsAt next to a StartsAt removes the end time: the two are edited together.
 type Fields struct {
 	Title, Description, Location *string
 	StartsAt, EndsAt             *time.Time

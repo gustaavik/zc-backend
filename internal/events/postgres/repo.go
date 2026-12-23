@@ -9,7 +9,7 @@ import (
 	"zencial/internal/platform/pg"
 )
 
-type Repo struct{ DB pg.DB }
+type Repo struct{ pg.DB } // embedded for IsAdmin
 
 var _ events.Repository = Repo{}
 
@@ -76,11 +76,6 @@ func (r Repo) IsMember(ctx context.Context, user, communityID string) (ok bool, 
 	return
 }
 
-func (r Repo) IsAdmin(ctx context.Context, user string) (ok bool, err error) {
-	err = r.DB.QueryRow(ctx, `select is_admin from users where id = $1`, user).Scan(&ok)
-	return
-}
-
 func (r Repo) Create(ctx context.Context, host string, f events.Fields) (id string, err error) {
 	err = r.DB.Tx(ctx, func(tx pg.DB) error {
 		// The cover must be the host's own image.
@@ -98,7 +93,7 @@ func (r Repo) Create(ctx context.Context, host string, f events.Fields) (id stri
 
 func (r Repo) Update(ctx context.Context, id, host string, f events.Fields) error {
 	_, err := r.DB.Exec(ctx, `update events set title = coalesce($3, title), description = coalesce($4, description),
-		location = coalesce($5, location), starts_at = coalesce($6, starts_at), ends_at = coalesce($7, ends_at),
+		location = coalesce($5, location), starts_at = coalesce($6, starts_at), ends_at = case when $6::timestamptz is null then coalesce($7, ends_at) else $7 end,
 		cover_id = case when $8::text is null then cover_id when $8 = '' then null
 			else (select m.id from media m where m.id = $8::uuid and m.owner_id = $1 and m.kind = 'image') end,
 		visibility = coalesce($9, visibility)

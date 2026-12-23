@@ -30,15 +30,16 @@ func (r Repo) TakeState(ctx context.Context, state, provider string) (s oauth.St
 	return
 }
 
-func (r Repo) SaveAppCode(ctx context.Context, code, session, challenge string, expires time.Time) error {
+func (r Repo) SaveAppCode(ctx context.Context, code string, c oauth.AppCode, expires time.Time) error {
 	_, err := r.DB.Exec(ctx, `with old as (delete from oauth_app_codes where expires_at < now())
-		insert into oauth_app_codes (code, session, challenge, expires_at) values ($1, $2, $3, $4)`, code, session, challenge, expires)
+		insert into oauth_app_codes (code, session, challenge, provider, subject, link_user, expires_at) values ($1, $2, $3, $4, $5, $6, $7)`,
+		code, c.Session, c.Challenge, c.Provider, c.Subject, c.LinkUser, expires)
 	return err
 }
 
-func (r Repo) TakeAppCode(ctx context.Context, code string) (session, challenge string, err error) {
-	err = r.DB.QueryRow(ctx, `delete from oauth_app_codes where code = $1 and expires_at > now() returning session, challenge`, code).
-		Scan(&session, &challenge)
+func (r Repo) TakeAppCode(ctx context.Context, code string) (c oauth.AppCode, err error) {
+	err = r.DB.QueryRow(ctx, `delete from oauth_app_codes where code = $1 and expires_at > now()
+		returning session, challenge, provider, subject, link_user`, code).Scan(&c.Session, &c.Challenge, &c.Provider, &c.Subject, &c.LinkUser)
 	return
 }
 

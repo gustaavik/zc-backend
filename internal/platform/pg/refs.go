@@ -22,6 +22,12 @@ func UserDest(u *core.UserRef) []any {
 	return []any{&u.ID, &u.Handle, &u.DisplayName, &u.AvatarID, &u.Verified}
 }
 
+// IsAdmin is on DB so that a repository embedding it has the method its feature asks for.
+func (d DB) IsAdmin(ctx context.Context, user string) (ok bool, err error) {
+	err = d.QueryRow(ctx, `select is_admin from users where id = $1`, user).Scan(&ok)
+	return
+}
+
 // NullUser scans UserCols from a left join, where the user may be missing.
 type NullUser struct {
 	id, handle, name, avatar *string

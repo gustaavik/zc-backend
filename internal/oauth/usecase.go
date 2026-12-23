@@ -52,32 +52,35 @@ func safeNext(n string) string {
 	return n
 }
 
-// Start returns the provider URL to send the user to. me is "" for a login.
+// Start returns the provider URL to send the user to, and the state that must come back from the same browser. me is "" for a login.
 // invite is kept for the callback, in case the login turns out to be a signup.
 // appChallenge is set by the native app (base64url SHA-256, 43 chars), "" on the web.
-func (s *Service) Start(ctx context.Context, name, me, next, invite, appChallenge string) (string, error) {
+func (s *Service) Start(ctx context.Context, name, me, next, invite, appChallenge string) (url, state string, err error) {
 	p := s.Providers[name]
 	if p == nil {
-		return "", core.ErrNotFound
+		return "", "", core.ErrNotFound
 	}
 	if name == mitid && me == "" {
-		return "", core.ErrUnauthorized // MitID only verifies an existing account
+		return "", "", core.ErrUnauthorized // MitID only verifies an existing account
 	}
 	st := State{State: random(24), Provider: name, Verifier: random(32), Nonce: random(24), Next: safeNext(next),
 		Invite: invites.Normalize(invite), AppChallenge: appChallenge, ExpiresAt: time.Now().Add(10 * time.Minute)}
 	if len(appChallenge) > 64 {
-		return "", core.Invalid("invalid")
+		return "", "", core.Invalid("invalid")
 	}
 	if me != "" {
 		st.LinkUser = &me
 	}
 	if err := s.Repo.SaveState(ctx, st); err != nil {
-		return "", err
+		return "", "", err
 	}
-	return p.AuthURL(st.State, st.Verifier, st.Nonce), nil
+	return p.AuthURL(st.State, st.Verifier, st.Nonce), st.State, nil
 }
 
-type Callback struct{ State, Code, Error string }
+type Callback struct {
+	State, Code, Error string
+	Browser            string // the state this browser started with, from its cookie; "" without one
+}
 
 // Result says where to send the user. Session is set when they were logged in.
 type Result struct {
@@ -101,6 +104,11 @@ func (s *Service) Callback(ctx context.Context, name string, in Callback) (Resul
 		return Result{}, err
 	}
 	res := Result{Next: st.Next, Linking: st.LinkUser != nil, App: st.AppChallenge != ""}
+	// Someone else's link: finishing it would tie this person's identity to the account of whoever started it.
+	// The app's browser has no cookie; there, only the app that started can redeem the code.
+	if !res.App && in.Browser != st.State {
+		return res, core.Invalid("oauth_expired")
+	}
 	if in.Error != "" {
 		return res, core.Invalid("oauth_cancelled")
 	}
@@ -108,6 +116,10 @@ func (s *Service) Callback(ctx context.Context, name string, in Callback) (Resul
 	if err != nil || c.Subject == "" {
 		slog.Warn("oauth exchange failed", "provider", name, "err", err)
 		return res, core.Invalid("oauth_failed")
+	}
+	if res.App && st.LinkUser != nil {
+		err = s.appCode(ctx, &res, AppCode{Challenge: st.AppChallenge, Provider: name, Subject: c.Subject, LinkUser: st.LinkUser})
+		return res, err
 	}
 	if name == mitid {
 		return res, s.verify(ctx, c, st.LinkUser)
@@ -120,16 +132,21 @@ func (s *Service) Callback(ctx context.Context, name string, in Callback) (Resul
 		res.Session, err = s.Sessions.NewSession(ctx, userID)
 	}
 	if err == nil && res.App && res.Session != "" {
-		res.AppCode = random(24)
-		err = s.Repo.SaveAppCode(ctx, res.AppCode, res.Session, st.AppChallenge, time.Now().Add(2*time.Minute))
+		err = s.appCode(ctx, &res, AppCode{Challenge: st.AppChallenge, Session: res.Session})
 		res.Session = ""
 	}
 	return res, err
 }
 
-// Exchange redeems the app's one-time code for its session, given the verifier behind the challenge.
+func (s *Service) appCode(ctx context.Context, res *Result, c AppCode) error {
+	res.AppCode = random(24)
+	return s.Repo.SaveAppCode(ctx, res.AppCode, c, time.Now().Add(2*time.Minute))
+}
+
+// Exchange redeems the app's one-time code, given the verifier behind the challenge. It returns the new session,
+// or "" when the code linked or verified an identity for a user who is logged in already.
 func (s *Service) Exchange(ctx context.Context, code, verifier string) (string, error) {
-	session, challenge, err := s.Repo.TakeAppCode(ctx, code)
+	c, err := s.Repo.TakeAppCode(ctx, code)
 	if errors.Is(err, core.ErrNotFound) {
 		return "", core.Invalid("oauth_expired")
 	}
@@ -137,10 +154,17 @@ func (s *Service) Exchange(ctx context.Context, code, verifier string) (string, 
 		return "", err
 	}
 	sum := sha256.Sum256([]byte(verifier))
-	if subtle.ConstantTimeCompare([]byte(base64.RawURLEncoding.EncodeToString(sum[:])), []byte(challenge)) != 1 {
+	if subtle.ConstantTimeCompare([]byte(base64.RawURLEncoding.EncodeToString(sum[:])), []byte(c.Challenge)) != 1 {
 		return "", core.Invalid("oauth_failed")
 	}
-	return session, nil
+	switch {
+	case c.LinkUser == nil:
+		return c.Session, nil
+	case c.Provider == mitid:
+		return "", s.verify(ctx, Claims{Subject: c.Subject}, c.LinkUser)
+	}
+	_, err = s.findOrCreate(ctx, c.Provider, Claims{Subject: c.Subject}, c.LinkUser, "")
+	return "", err
 }
 
 // verify marks the account as a verified person. One person, one verified account.

@@ -53,7 +53,7 @@ const friendIDs = `(select case when f.requester_id = $1 then f.addressee_id els
 var selectPost = `select p.id, p.body, p.created_at, p.edited_at, p.target_type, p.target_id, ` + pg.UserCols("u") + `,
 	tc.slug, tc.name, te.id, te.title, ` + pg.UserCols("tu") + `,
 	(select kind from reactions r where r.subject_type = 'post' and r.subject_id = p.id and r.user_id = $1),
-	(select count(*) from comments cc where cc.post_id = p.id and cc.deleted_at is null),
+	(select count(*) from comments cc where cc.post_id = p.id),
 	(select count(*) from posts s where s.shared_post_id = p.id and s.deleted_at is null),
 	not ` + restricted + `,
 	sp.id, sp.body, sp.created_at, ` + pg.UserCols("su") + `,
@@ -260,8 +260,9 @@ func (r Repo) UpdateBody(ctx context.Context, id, body string) error {
 	return err
 }
 
+// Delete also lets go of the post's media, so the hourly orphan cleanup removes the files.
 func (r Repo) Delete(ctx context.Context, id string) error {
-	_, err := r.DB.Exec(ctx, `update posts set deleted_at = now() where id = $1`, id)
+	_, err := r.DB.Exec(ctx, `with m as (delete from post_media where post_id = $1) update posts set deleted_at = now() where id = $1`, id)
 	return err
 }
 
@@ -289,7 +290,7 @@ func (r Repo) comments(ctx context.Context, sql string, args ...any) ([]posts.Co
 }
 
 func (r Repo) Comments(ctx context.Context, viewer, postID string, after *string, limit int) ([]posts.Comment, error) {
-	return r.comments(ctx, selectComment+` where c.post_id = $2 and c.deleted_at is null
+	return r.comments(ctx, selectComment+` where c.post_id = $2
 		and ($3::uuid is null or c.id > $3) order by c.id limit $4`, viewer, postID, after, limit)
 }
 
@@ -311,7 +312,7 @@ func (r Repo) CreateComment(ctx context.Context, postID, author string, parentID
 }
 
 func (r Repo) CommentMeta(ctx context.Context, id string) (m posts.CommentMeta, err error) {
-	err = r.DB.QueryRow(ctx, `select post_id, author_id, parent_id from comments where id = $1 and deleted_at is null`, id).
+	err = r.DB.QueryRow(ctx, `select post_id, author_id, parent_id from comments where id = $1`, id).
 		Scan(&m.PostID, &m.AuthorID, &m.ParentID)
 	return
 }
@@ -329,7 +330,7 @@ func (r Repo) DeleteComment(ctx context.Context, id string) error {
 func (r Repo) SubjectOwner(ctx context.Context, stype, id string) (owner, postID string, err error) {
 	q := `select author_id, id from posts where id = $1 and deleted_at is null`
 	if stype == "comment" {
-		q = `select author_id, post_id from comments where id = $1 and deleted_at is null`
+		q = `select author_id, post_id from comments where id = $1`
 	}
 	err = r.DB.QueryRow(ctx, q, id).Scan(&owner, &postID)
 	return

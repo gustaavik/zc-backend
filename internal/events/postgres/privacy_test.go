@@ -136,6 +136,16 @@ func TestInviteOnlyEvent(t *testing.T) {
 	if got := fmt.Sprint(seen(ids["stranger"])); got != all {
 		t.Errorf("public: stranger sees %s", got)
 	}
+	// The edit form sends both times, so no end time there removes it; other edits leave it alone.
+	end := start.Add(time.Hour)
+	_, err = svc.Update(ctx, ids["host"], e.ID, events.Fields{StartsAt: &start, EndsAt: &end})
+	must(err)
+	if got, err := svc.Update(ctx, ids["host"], e.ID, events.Fields{Visibility: &pub}); err != nil || got.EndsAt == nil {
+		t.Errorf("visibility edit: end %v, %v", got.EndsAt, err)
+	}
+	if got, err := svc.Update(ctx, ids["host"], e.ID, events.Fields{StartsAt: &start}); err != nil || got.EndsAt != nil {
+		t.Errorf("cleared end time: %v, %v", got.EndsAt, err)
+	}
 	early := start.Add(-time.Hour)
 	if _, err := svc.Create(ctx, ids["host"], events.Fields{Title: &title, StartsAt: &start, EndsAt: &early}); err == nil ||
 		err.Error() != core.Invalid("event_end_before_start").Error() {

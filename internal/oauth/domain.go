@@ -22,6 +22,13 @@ type State struct {
 	ExpiresAt                              time.Time
 }
 
+// AppCode is what the native app gets for its one-time code, given the verifier behind Challenge:
+// a session, or the identity to link to LinkUser.
+type AppCode struct {
+	Challenge, Session, Provider, Subject string
+	LinkUser                              *string
+}
+
 type Provider interface {
 	// AuthURL is where to send the user, with PKCE (S256 of verifier) and the nonce.
 	AuthURL(state, verifier, nonce string) string
@@ -43,9 +50,9 @@ type Repository interface {
 	// CreateUser returns ok false when the handle is taken. It uses up one signup on invite unless it is "";
 	// core.Invalid("invite_invalid") when it can't be used.
 	CreateUser(ctx context.Context, email, handle, name, invite string) (id string, ok bool, err error)
-	SaveAppCode(ctx context.Context, code, session, challenge string, expires time.Time) error
-	// TakeAppCode removes and returns an unexpired code's session and challenge; core.ErrNotFound otherwise.
-	TakeAppCode(ctx context.Context, code string) (session, challenge string, err error)
+	SaveAppCode(ctx context.Context, code string, c AppCode, expires time.Time) error
+	// TakeAppCode removes and returns an unexpired code; core.ErrNotFound otherwise.
+	TakeAppCode(ctx context.Context, code string) (AppCode, error)
 }
 
 // Sessions starts a logged-in session (the auth feature).
