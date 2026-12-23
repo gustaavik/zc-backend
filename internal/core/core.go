@@ -35,7 +35,7 @@ func Conflict(code string) error { return &Error{KindConflict, code} }
 type UserRef struct {
 	ID, Handle, DisplayName string
 	AvatarID                *string
-	Verified                bool
+	Verified, Supporter     bool
 }
 
 // MediaRef is an image or video attached to something. Width and Height are unknown until processed.

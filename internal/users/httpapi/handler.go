@@ -41,6 +41,7 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) error {
 		FriendsVisibility  *string `json:"friends_visibility"`
 		LocationVisibility *string `json:"location_visibility"`
 		RequestsFrom       *string `json:"requests_from"`
+		ShowSupporter      *bool   `json:"show_supporter"`
 	}
 	if err := httpx.Decode(w, r, &in); err != nil {
 		return err
@@ -57,7 +58,7 @@ func (h *Handler) profile(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	return httpx.OK(w, profile{p.ID, p.Handle, p.DisplayName, p.Bio, p.Location, p.AvatarID, p.CoverID, p.Verified, p.CreatedAt,
+	return httpx.OK(w, profile{p.ID, p.Handle, p.DisplayName, p.Bio, p.Location, p.AvatarID, p.CoverID, p.Verified, p.Supporter, p.CreatedAt,
 		string(p.Friendship), p.FriendCount, p.CanSeePosts, p.CanSeeFriends, p.AcceptsRequests})
 }
 
@@ -90,6 +91,8 @@ type account struct {
 	FriendsVisibility   string   `json:"friends_visibility"`
 	LocationVisibility  string   `json:"location_visibility"`
 	RequestsFrom        string   `json:"requests_from"`
+	Supporter           bool     `json:"supporter"`
+	ShowSupporter       bool     `json:"show_supporter"`
 }
 
 func accountOf(a users.Account) account {
@@ -99,7 +102,7 @@ func accountOf(a users.Account) account {
 	}
 	return account{a.ID, a.Email, a.Handle, a.DisplayName, a.Bio, a.Location, a.AvatarID, a.CoverID, a.Locale,
 		a.IsAdmin, a.Verified, a.HasPassword, a.EmailVerified, providers, a.UnreadNotifications, a.UnreadMessages,
-		a.PostsVisibility, a.FriendsVisibility, a.LocationVisibility, a.RequestsFrom}
+		a.PostsVisibility, a.FriendsVisibility, a.LocationVisibility, a.RequestsFrom, a.Supporter, a.ShowSupporter}
 }
 
 type profile struct {
@@ -111,6 +114,7 @@ type profile struct {
 	AvatarID        *string   `json:"avatar_id"`
 	CoverID         *string   `json:"cover_id"`
 	Verified        bool      `json:"verified"`
+	Supporter       bool      `json:"supporter"`
 	CreatedAt       time.Time `json:"created_at"`
 	Friendship      string    `json:"friendship"`
 	FriendCount     int       `json:"friend_count"`

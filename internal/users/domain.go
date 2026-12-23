@@ -13,6 +13,7 @@ type Account struct {
 	ID, Email, Handle, DisplayName, Bio, Location, Locale string
 	AvatarID, CoverID                                     *string
 	IsAdmin, Verified, HasPassword, EmailVerified         bool
+	Supporter, ShowSupporter                              bool     // has the badge; wants it shown
 	Providers                                             []string // linked sign-in providers
 	Privacy
 	UnreadNotifications, UnreadMessages int
@@ -24,7 +25,7 @@ type Relation string
 type Profile struct {
 	ID, Handle, DisplayName, Bio, Location string
 	AvatarID, CoverID                      *string
-	Verified                               bool
+	Verified, Supporter                    bool
 	CreatedAt                              time.Time
 	Friendship                             Relation
 	FriendCount                            int // 0 when the friends list is hidden
@@ -47,6 +48,7 @@ type Match struct {
 type Changes struct {
 	DisplayName, Bio, Location, AvatarID, CoverID, Locale                *string
 	PostsVisibility, FriendsVisibility, LocationVisibility, RequestsFrom *string
+	ShowSupporter                                                        *bool
 }
 
 type Repository interface {

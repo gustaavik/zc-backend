@@ -12,14 +12,19 @@ func Contains(param string) string {
 	return `'%' || replace(replace(replace(` + param + `, '\', '\\'), '%', '\%'), '_', '\_') || '%'`
 }
 
-// UserCols selects the five columns of a core.UserRef from users aliased a.
+// UserCols selects the columns of a core.UserRef from users aliased a.
 func UserCols(a string) string {
-	return strings.ReplaceAll(`a.id, a.handle, a.display_name, a.avatar_id, a.verified_at is not null`, "a.", a+".")
+	return strings.ReplaceAll(`a.id, a.handle, a.display_name, a.avatar_id, a.verified_at is not null, `, "a.", a+".") + Supporter(a)
+}
+
+// Supporter is true when user a (users aliased a) has a paid membership and shows it.
+func Supporter(a string) string {
+	return `(` + a + `.show_supporter and coalesce(` + a + `.supporter_until > now(), false))`
 }
 
 // UserDest is the scan target for UserCols.
 func UserDest(u *core.UserRef) []any {
-	return []any{&u.ID, &u.Handle, &u.DisplayName, &u.AvatarID, &u.Verified}
+	return []any{&u.ID, &u.Handle, &u.DisplayName, &u.AvatarID, &u.Verified, &u.Supporter}
 }
 
 // IsAdmin is on DB so that a repository embedding it has the method its feature asks for.
@@ -31,16 +36,18 @@ func (d DB) IsAdmin(ctx context.Context, user string) (ok bool, err error) {
 // NullUser scans UserCols from a left join, where the user may be missing.
 type NullUser struct {
 	id, handle, name, avatar *string
-	verified                 bool
+	verified, supporter      bool
 }
 
-func (n *NullUser) Dest() []any { return []any{&n.id, &n.handle, &n.name, &n.avatar, &n.verified} }
+func (n *NullUser) Dest() []any {
+	return []any{&n.id, &n.handle, &n.name, &n.avatar, &n.verified, &n.supporter}
+}
 
 func (n NullUser) Ref() *core.UserRef {
 	if n.id == nil {
 		return nil
 	}
-	return &core.UserRef{ID: *n.id, Handle: *n.handle, DisplayName: *n.name, AvatarID: n.avatar, Verified: n.verified}
+	return &core.UserRef{ID: *n.id, Handle: *n.handle, DisplayName: *n.name, AvatarID: n.avatar, Verified: n.verified, Supporter: n.supporter}
 }
 
 // Media loads the media attached to owners through join table jt (post_media, listing_media), in order.

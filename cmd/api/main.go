@@ -59,6 +59,10 @@ import (
 	mediahttp "zencial/internal/media/httpapi"
 	mediapg "zencial/internal/media/postgres"
 	"zencial/internal/media/s3"
+	"zencial/internal/membership"
+	memberhttp "zencial/internal/membership/httpapi"
+	memberpg "zencial/internal/membership/postgres"
+	memberstripe "zencial/internal/membership/stripe"
 	"zencial/internal/messages"
 	messagehttp "zencial/internal/messages/httpapi"
 	messagepg "zencial/internal/messages/postgres"
@@ -200,6 +204,17 @@ func run() error {
 		}
 		go paymentSvc.RunDeadlines(ctx)
 	}
+	gdprSvc := &gdpr.Service{Repo: gdprpg.Repo{DB: db}, Blobs: blobs}
+	var members *memberhttp.Handler
+	if secret := os.Getenv("MEMBERSHIP_WEBHOOK_SECRET"); secret != "" {
+		key := os.Getenv("STRIPE_SECRET_KEY")
+		if key == "" {
+			return errors.New("MEMBERSHIP_WEBHOOK_SECRET is set, so STRIPE_SECRET_KEY must be too")
+		}
+		svc := &membership.Service{Repo: memberpg.Repo{DB: db}, Mail: authSvc.Mail, BaseURL: baseURL, Contact: env("LEGAL_EMAIL", "legal@zencial.net"),
+			Gateway: memberstripe.Gateway{Client: stripeapi.NewClient(key), WebhookSecret: secret, TaxRate: os.Getenv("MEMBERSHIP_TAX_RATE")}}
+		members, gdprSvc.Billing = &memberhttp.Handler{Svc: svc}, svc
+	}
 	market := &markethttp.Handler{Listings: listingSvc, Payments: paymentSvc}
 
 	r := chi.NewRouter()
@@ -225,8 +240,14 @@ func run() error {
 				r.Post("/shipping/webhook", market.TrackingWebhook)
 			}
 		}
+		if members != nil {
+			r.Post("/membership/webhook", members.Webhook)
+		}
 		r.Group(func(r chi.Router) {
 			r.Use(httpx.Require)
+			if members != nil {
+				members.Routes(r)
+			}
 			(&userhttp.Handler{Svc: &users.Service{Repo: userRepo}}).Routes(r)
 			(&posthttp.Handler{Svc: &posts.Service{Repo: postRepo, Notify: notify, Tracks: deezer.Client{}}}).Routes(r)
 			(&musichttp.Handler{Svc: &music.Service{Catalog: deezer.Client{}}}).Routes(r)
@@ -235,7 +256,7 @@ func run() error {
 			(&eventhttp.Handler{Svc: &events.Service{Repo: eventRepo, Notify: notify}}).Routes(r)
 			market.Routes(r)
 			(&messagehttp.Handler{Svc: &messages.Service{Repo: messagepg.Repo{DB: db}, Live: messagehttp.Live{Hub: hub}, Push: pushSvc}}).Routes(r)
-			(&gdprhttp.Handler{Svc: &gdpr.Service{Repo: gdprpg.Repo{DB: db}, Blobs: blobs}, SecureCookie: secure}).Routes(r)
+			(&gdprhttp.Handler{Svc: gdprSvc, SecureCookie: secure}).Routes(r)
 			(&moderationhttp.Handler{Svc: &moderation.Service{Repo: moderationpg.Repo{DB: db}, Blobs: blobs,
 				Mail: authSvc.Mail, BaseURL: baseURL, Contact: env("LEGAL_EMAIL", "legal@zencial.net")}}).Routes(r)
 			(&invitehttp.Handler{Svc: &invites.Service{Repo: invitepg.Repo{DB: db}}}).Routes(r)

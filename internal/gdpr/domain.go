@@ -22,6 +22,11 @@ type Repository interface {
 	DeleteUser(ctx context.Context, user string) error
 }
 
+// Billing ends what the user pays for.
+type Billing interface {
+	Close(ctx context.Context, user string) error
+}
+
 // Archive receives the export, one file at a time (a zip in the HTTP adapter).
 type Archive interface {
 	Add(name string, r io.Reader, compress bool) error

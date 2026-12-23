@@ -19,11 +19,11 @@ func (r Repo) Account(ctx context.Context, id string) (a users.Account, err erro
 		(select count(*) from notifications n where n.user_id = users.id and n.read_at is null),
 		(select count(*) from conversation_members cm join messages m on m.conversation_id = cm.conversation_id
 			where cm.user_id = users.id and m.created_at > cm.last_read_at and m.sender_id <> users.id),
-		posts_visibility, friends_visibility, location_visibility, requests_from
+		posts_visibility, friends_visibility, location_visibility, requests_from, `+pg.Supporter("users")+`, show_supporter
 		from users where id = $1`, id).
 		Scan(&a.ID, &a.Email, &a.Handle, &a.DisplayName, &a.Bio, &a.Location, &a.AvatarID, &a.CoverID, &a.Locale,
 			&a.IsAdmin, &a.Verified, &a.HasPassword, &a.EmailVerified, &a.Providers, &a.UnreadNotifications, &a.UnreadMessages,
-			&a.PostsVisibility, &a.FriendsVisibility, &a.LocationVisibility, &a.RequestsFrom)
+			&a.PostsVisibility, &a.FriendsVisibility, &a.LocationVisibility, &a.RequestsFrom, &a.Supporter, &a.ShowSupporter)
 	return
 }
 
@@ -37,13 +37,13 @@ var relation = `case when u.id = $1 then 'self'
 func (r Repo) Profile(ctx context.Context, viewer, handle string) (p users.Profile, err error) {
 	err = r.DB.QueryRow(ctx, `select u.id, u.handle, u.display_name, u.bio,
 		case when `+pg.CanView("u.location_visibility", "u.id", "$1")+` then u.location else '' end,
-		u.avatar_id, u.cover_id, u.verified_at is not null, u.created_at, `+relation+`,
+		u.avatar_id, u.cover_id, u.verified_at is not null, `+pg.Supporter("u")+`, u.created_at, `+relation+`,
 		case when `+pg.CanView("u.friends_visibility", "u.id", "$1")+` then
 			(select count(*) from friendships f where f.status = 'accepted' and u.id in (f.requester_id, f.addressee_id)) else 0 end,
 		`+pg.CanView("u.posts_visibility", "u.id", "$1")+`, `+pg.CanView("u.friends_visibility", "u.id", "$1")+`,
 		`+pg.TakesRequests("u", "$1")+`
 		from users u where u.handle = $2`, viewer, handle).
-		Scan(&p.ID, &p.Handle, &p.DisplayName, &p.Bio, &p.Location, &p.AvatarID, &p.CoverID, &p.Verified, &p.CreatedAt,
+		Scan(&p.ID, &p.Handle, &p.DisplayName, &p.Bio, &p.Location, &p.AvatarID, &p.CoverID, &p.Verified, &p.Supporter, &p.CreatedAt,
 			&p.Friendship, &p.FriendCount, &p.CanSeePosts, &p.CanSeeFriends, &p.AcceptsRequests)
 	return
 }
@@ -58,9 +58,10 @@ func (r Repo) Update(ctx context.Context, id string, c users.Changes) error {
 			else (select m.id from media m where m.id = $6::uuid and m.owner_id = $1 and m.kind = 'image') end,
 		locale = coalesce($7, locale),
 		posts_visibility = coalesce($8, posts_visibility), friends_visibility = coalesce($9, friends_visibility),
-		location_visibility = coalesce($10, location_visibility), requests_from = coalesce($11, requests_from)
+		location_visibility = coalesce($10, location_visibility), requests_from = coalesce($11, requests_from),
+		show_supporter = coalesce($12, show_supporter)
 		where id = $1`, id, c.DisplayName, c.Bio, c.Location, c.AvatarID, c.CoverID, c.Locale,
-		c.PostsVisibility, c.FriendsVisibility, c.LocationVisibility, c.RequestsFrom)
+		c.PostsVisibility, c.FriendsVisibility, c.LocationVisibility, c.RequestsFrom, c.ShowSupporter)
 	return err
 }
 

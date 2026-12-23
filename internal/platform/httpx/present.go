@@ -9,10 +9,11 @@ type User struct {
 	DisplayName string  `json:"display_name"`
 	AvatarID    *string `json:"avatar_id"`
 	Verified    bool    `json:"verified"`
+	Supporter   bool    `json:"supporter"`
 }
 
 func UserOf(u core.UserRef) User {
-	return User{u.ID, u.Handle, u.DisplayName, u.AvatarID, u.Verified}
+	return User{u.ID, u.Handle, u.DisplayName, u.AvatarID, u.Verified, u.Supporter}
 }
 
 // UserOrNil renders a user that may be gone (deleted accounts) as null.
