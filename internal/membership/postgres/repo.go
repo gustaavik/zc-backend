@@ -5,6 +5,7 @@ import (
 	"context"
 	"time"
 
+	"zencial/internal/core"
 	"zencial/internal/membership"
 	"zencial/internal/platform/pg"
 )
@@ -61,7 +62,18 @@ func (r Repo) Refresh(ctx context.Context, userID string, fetch func(string) (me
 			userID, sub.ID, sub.Status, sub.Interval, sub.StartedAt, sub.PeriodEnd, sub.Cancels); err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `update users set supporter_until = $2 where id = $1`, userID, sub.SupporterUntil())
+		if _, err = tx.Exec(ctx, `update users set supporter_until = $2 where id = $1`, userID, sub.SupporterUntil()); err != nil {
+			return err
+		}
+		if !sub.Live() { // whoever runs the community stays
+			_, err = tx.Exec(ctx, `delete from community_members where user_id = $1 and role = 'member'
+				and community_id = (select id from communities where slug = $2)`, userID, core.SupporterCommunity)
+		} else if started {
+			var n int64
+			n, err = tx.Exec(ctx, `insert into community_members (community_id, user_id)
+				select id, $1 from communities where slug = $2 on conflict do nothing`, userID, core.SupporterCommunity)
+			m.JoinedCommunity = n > 0
+		}
 		return err
 	})
 	return

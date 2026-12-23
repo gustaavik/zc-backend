@@ -29,7 +29,7 @@ func (f *fakeRepo) Refresh(_ context.Context, _ string, fetch func(string) (Subs
 	}
 	sub, err := fetch(f.m.CustomerID)
 	started := sub.ID != f.m.Subscription.ID
-	f.m.Subscription = sub
+	f.m.Subscription, f.m.JoinedCommunity = sub, started
 	return f.m, started, err
 }
 
@@ -62,13 +62,13 @@ func (g *fakeGateway) ParseEvent(p []byte, sig string) (string, error) {
 	return string(p), nil
 }
 
-type fakeMail struct{ subjects []string }
+type fakeMail struct{ subjects, bodies []string }
 
 func (f *fakeMail) Send(_, subject, body string) error {
 	if strings.Contains(body, "%!") { // a broken format string
 		return errors.New(body)
 	}
-	f.subjects = append(f.subjects, subject)
+	f.subjects, f.bodies = append(f.subjects, subject), append(f.bodies, body)
 	return nil
 }
 
@@ -103,8 +103,8 @@ func TestMembershipFromCheckoutToWithdrawal(t *testing.T) {
 		if err := s.HandleWebhook(ctx, []byte("cus_gone"), "ok"); err != nil {
 			t.Fatalf("event about a deleted account: %v", err)
 		}
-		if len(mail.subjects) != 1 {
-			t.Fatalf("mails %v", mail.subjects)
+		if len(mail.subjects) != 1 || !strings.Contains(mail.bodies[0], "https://z/c/ezencials") {
+			t.Fatalf("mails %v", mail.bodies)
 		}
 		if _, err := s.Checkout(ctx, "u", "month"); code(err) != "already_member" {
 			t.Fatalf("second membership: %v", err)

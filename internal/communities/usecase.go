@@ -12,6 +12,9 @@ type Service struct{ Repo Repository }
 
 var slugRe = regexp.MustCompile(`^[a-z0-9-]{3,40}$`)
 
+// reserved addresses are for admins only: the supporters' community, and names someone could use to pose as it.
+var reserved = map[string]bool{core.SupporterCommunity: true, "supporters": true, "stoettemedlemmer": true}
+
 func isMod(role string) bool { return role == "owner" || role == "moderator" }
 
 func (s *Service) List(ctx context.Context, viewer string, q ListQuery) ([]Community, error) {
@@ -29,6 +32,17 @@ func (s *Service) Create(ctx context.Context, owner, slug string, f Fields) (Com
 	}
 	if f.Name == nil || strings.TrimSpace(*f.Name) == "" {
 		return Community{}, core.Invalid("name_invalid")
+	}
+	if reserved[slug] {
+		if admin, err := s.Repo.IsAdmin(ctx, owner); err != nil {
+			return Community{}, err
+		} else if !admin {
+			return Community{}, core.Invalid("slug_reserved")
+		}
+	}
+	if slug == core.SupporterCommunity {
+		private := "private"
+		f.Visibility = &private
 	}
 	name := strings.TrimSpace(*f.Name)
 	f.Name = &name
@@ -52,6 +66,9 @@ func (s *Service) Update(ctx context.Context, user, slug string, f Fields) (Comm
 	if err != nil {
 		return Community{}, err
 	}
+	if strings.EqualFold(slug, core.SupporterCommunity) {
+		f.Visibility = nil // always private
+	}
 	if err := s.Repo.Update(ctx, id, user, f); err != nil {
 		return Community{}, err
 	}
@@ -59,6 +76,13 @@ func (s *Service) Update(ctx context.Context, user, slug string, f Fields) (Comm
 }
 
 func (s *Service) Join(ctx context.Context, user, slug string) (Community, error) {
+	c, err := s.Repo.Get(ctx, user, slug)
+	if err != nil {
+		return Community{}, err
+	}
+	if c.MyRole == nil && !c.CanJoin() {
+		return Community{}, core.Invalid("supporters_only")
+	}
 	if err := s.Repo.Join(ctx, user, slug); err != nil {
 		return Community{}, err
 	}
