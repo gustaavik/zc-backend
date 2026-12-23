@@ -132,3 +132,25 @@ func TestAppLinksOnExchange(t *testing.T) {
 		t.Fatalf("exchange: %q, %v, linked %v", tok, err, repo.linked)
 	}
 }
+
+type signupRepo struct {
+	fakeRepo
+	name string
+}
+
+func (*signupRepo) UserByEmail(context.Context, string) (string, bool, error) {
+	return "", false, core.ErrNotFound
+}
+func (f *signupRepo) CreateUser(_ context.Context, _, _, name, _ string) (string, bool, error) {
+	f.name = name
+	return "u1", true, nil
+}
+
+// Apple's ID token has no name; the one it posts must reach the new account.
+func TestSignupUsesPostedName(t *testing.T) {
+	repo := &signupRepo{}
+	s := &Service{Repo: repo, Sessions: fakeSessions{}, Providers: map[string]Provider{"apple": fakeProvider{}}}
+	if _, err := s.Callback(context.Background(), "apple", Callback{Code: "c", Name: "Åse Holm"}); err != nil || repo.name != "Åse Holm" {
+		t.Fatalf("name %q, err %v", repo.name, err)
+	}
+}

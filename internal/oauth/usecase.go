@@ -79,6 +79,7 @@ func (s *Service) Start(ctx context.Context, name, me, next, invite, appChalleng
 
 type Callback struct {
 	State, Code, Error string
+	Name               string // from Apple's form post; used when the ID token has none
 	Browser            string // the state this browser started with, from its cookie; "" without one
 }
 
@@ -116,6 +117,9 @@ func (s *Service) Callback(ctx context.Context, name string, in Callback) (Resul
 	if err != nil || c.Subject == "" {
 		slog.Warn("oauth exchange failed", "provider", name, "err", err)
 		return res, core.Invalid("oauth_failed")
+	}
+	if c.Name == "" {
+		c.Name = in.Name
 	}
 	if res.App && st.LinkUser != nil {
 		err = s.appCode(ctx, &res, AppCode{Challenge: st.AppChallenge, Provider: name, Subject: c.Subject, LinkUser: st.LinkUser})

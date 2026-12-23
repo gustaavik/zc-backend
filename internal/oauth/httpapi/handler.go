@@ -2,8 +2,10 @@
 package httpapi
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 
@@ -60,6 +62,17 @@ func (h *Handler) start(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
+// appleName reads the name Apple posts next to the code, only on a person's first sign-in; "" without one.
+func appleName(user string) string {
+	var u struct {
+		Name struct{ FirstName, LastName string }
+	}
+	if json.Unmarshal([]byte(user), &u) != nil {
+		return ""
+	}
+	return strings.TrimSpace(u.Name.FirstName + " " + u.Name.LastName)
+}
+
 const stateCookie = "zc_oauth"
 
 // setState ties the flow to this browser; maxAge -1 clears it.
@@ -82,7 +95,8 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) error {
 		browser = c.Value
 		h.setState(w, "", -1)
 	}
-	res, err := h.Svc.Callback(r.Context(), name, oauth.Callback{Browser: browser, State: r.Form.Get("state"), Code: r.Form.Get("code"), Error: r.Form.Get("error")})
+	res, err := h.Svc.Callback(r.Context(), name, oauth.Callback{Browser: browser, State: r.Form.Get("state"), Code: r.Form.Get("code"), Error: r.Form.Get("error"),
+		Name: appleName(r.Form.Get("user"))})
 	var e *core.Error
 	if res.App {
 		dest := appReturn + "?ok=1"
