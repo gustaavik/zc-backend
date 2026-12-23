@@ -53,6 +53,10 @@ func TestCommunityRoles(t *testing.T) {
 	name := "Roller"
 	_, err = svc.Create(ctx, ids["owner"], slug, communities.Fields{Name: &name})
 	must(err)
+	var ce *core.Error
+	if _, err := svc.Create(ctx, ids["other"], slug, communities.Fields{Name: &name}); !errors.As(err, &ce) || ce.Code != "slug_taken" {
+		t.Errorf("address in use: got %v, want slug_taken", err)
+	}
 	for _, n := range []string{"mod", "member", "other"} {
 		_, err := svc.Join(ctx, ids[n], slug)
 		must(err)
