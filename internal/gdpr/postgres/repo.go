@@ -17,7 +17,7 @@ var _ gdpr.Repository = Repo{}
 // documents: each is one query returning JSON for user $1.
 var documents = map[string]string{
 	"profile.json": `select row_to_json(x) from (select id, email, handle, display_name, bio, location, locale, created_at, verified_at, email_verified_at, invite_id,
-		posts_visibility, friends_visibility, location_visibility, requests_from, stripe_account_id, stripe_payouts_enabled
+		posts_visibility, friends_visibility, location_visibility, requests_from, stripe_account_id, stripe_payouts_enabled, supporter_until, show_supporter
 		from users where id = $1) x`,
 	"posts.json":         `select coalesce(json_agg(x order by x.created_at), '[]') from (select id, target_type, target_id, body, shared_post_id, music_title, music_artist, created_at, edited_at from posts where author_id = $1 and deleted_at is null) x`,
 	"comments.json":      `select coalesce(json_agg(x order by x.created_at), '[]') from (select id, post_id, parent_id, body, created_at from comments where author_id = $1) x`,
@@ -37,6 +37,7 @@ var documents = map[string]string{
 		from order_state o where $1 in (o.buyer_id, o.seller_id)) x`,
 	"address.json":           `select coalesce(json_agg(x), '[]') from (select name, line1, line2, postal_code, city, country, phone, updated_at from addresses where user_id = $1) x`,
 	"order_addresses.json":   `select coalesce(json_agg(x), '[]') from (select order_id, role, name, line1, line2, postal_code, city, country, phone from order_addresses where user_id = $1) x`,
+	"membership.json":        `select coalesce(json_agg(x), '[]') from (select customer_id, subscription_id, status, billing, started_at, period_end, cancels, created_at from memberships where user_id = $1) x`,
 	"messages.json":          `select coalesce(json_agg(x order by x.created_at), '[]') from (select m.conversation_id, m.body, encode(m.ciphertext, 'base64') as ciphertext, m.media_id, m.created_at from messages m where m.sender_id = $1) x`,
 	"message_reactions.json": `select coalesce(json_agg(x order by x.created_at), '[]') from (select r.message_id, m.conversation_id, r.emoji, encode(r.ciphertext, 'base64') as ciphertext, r.created_at from message_reactions r join messages m on m.id = r.message_id where r.user_id = $1) x`,
 	"e2e_key.json":           `select coalesce(json_agg(x), '[]') from (select encode(public_key, 'base64') as public_key, encode(sealed_key, 'base64') as sealed_key, encode(salt, 'base64') as salt, updated_at from e2e_keys where user_id = $1) x`,

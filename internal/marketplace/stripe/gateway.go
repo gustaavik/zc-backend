@@ -3,6 +3,7 @@ package stripe
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	stripe "github.com/stripe/stripe-go/v86"
@@ -103,6 +104,9 @@ func (g Gateway) Refund(ctx context.Context, orderID, paymentIntent string) erro
 
 // ParseEvent checks the signature (and that the event matches this library's API version) and decodes what we use.
 func (g Gateway) ParseEvent(payload []byte, signature string) (marketplace.PaymentEvent, error) {
+	if g.WebhookSecret == "" { // an empty key would let anyone sign
+		return marketplace.PaymentEvent{}, errors.New("STRIPE_WEBHOOK_SECRET is not set")
+	}
 	ev, err := webhook.ConstructEvent(payload, signature, g.WebhookSecret)
 	if err != nil {
 		return marketplace.PaymentEvent{}, err
@@ -113,6 +117,9 @@ func (g Gateway) ParseEvent(payload []byte, signature string) (marketplace.Payme
 		var s stripe.CheckoutSession
 		if err := s.UnmarshalJSON(ev.Data.Raw); err != nil {
 			return out, err
+		}
+		if s.Mode == stripe.CheckoutSessionModeSubscription {
+			break // a membership, handled by its own webhook
 		}
 		out.Type, out.OrderID = marketplace.EventCheckoutExpired, s.ClientReferenceID
 		if ev.Type == "checkout.session.completed" {

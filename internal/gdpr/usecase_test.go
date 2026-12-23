@@ -24,6 +24,19 @@ type fakeBlobs struct {
 
 func (f fakeBlobs) Delete(context.Context, ...string) error { return f.err }
 
+type fakeBilling struct{ err error }
+
+func (f fakeBilling) Close(context.Context, string) error { return f.err }
+
+// If the membership cannot be ended the account must stay, or its owner keeps paying with no way to stop it.
+func TestEraseEndsMembershipFirst(t *testing.T) {
+	repo := &fakeRepo{}
+	s := &Service{Repo: repo, Blobs: fakeBlobs{}, Billing: fakeBilling{errors.New("stripe down")}}
+	if err := s.Erase(context.Background(), "u", "anna"); err == nil || repo.deleted {
+		t.Fatalf("err %v, deleted %v", err, repo.deleted)
+	}
+}
+
 // If the files can't be deleted the account must stay, or nothing knows which files are left.
 func TestEraseDeletesFilesFirst(t *testing.T) {
 	repo := &fakeRepo{}

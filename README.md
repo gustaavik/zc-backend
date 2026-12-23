@@ -30,7 +30,7 @@ internal/<feature>/            domain.go   entities + the ports (interfaces) the
                                usecase.go  the rules: validation, permissions, orchestration
 internal/<feature>/postgres/   repository adapter (SQL in, entities out)
 internal/<feature>/httpapi/    HTTP adapter (decode request → use case → JSON presenter)
-internal/<feature>/<tech>/     other adapters: marketplace/stripe, marketplace/shipmondo, oauth/oidc, media/ffmpeg, media/s3, push/webpush, music/deezer
+internal/<feature>/<tech>/     other adapters: marketplace/stripe, marketplace/shipmondo, membership/stripe, oauth/oidc, media/ffmpeg, media/s3, push/webpush, music/deezer
 internal/core/                 shared kernel: error kinds, UserRef, MediaRef, Page, Notifier
 internal/platform/             shared plumbing: httpx (errors → status, JSON, current user), pg (pool/tx wrapper that
                                turns driver errors into core errors), mail (SMTP), realtime (WebSocket hub)
@@ -38,7 +38,7 @@ cmd/api/main.go                composition root: builds adapters, injects them i
 ```
 
 Features: `auth`, `oauth` (Google, Apple, MitID), `users`, `friends`, `posts` (posts, comments, reactions, shares, feed),
-`communities`, `events`, `marketplace` (listings + Stripe Connect orders, shipped with GLS or PostNord through Shipmondo), `messages`, `notifications`, `push`, `media`,
+`communities`, `events`, `marketplace` (listings + Stripe Connect orders, shipped with GLS or PostNord through Shipmondo), `membership` (supporter subscription through Stripe), `messages`, `notifications`, `push`, `media`,
 `search` (fans out to the other features' repositories), `gdpr` (export/erase), `moderation` (reports).
 
 Rules of thumb:

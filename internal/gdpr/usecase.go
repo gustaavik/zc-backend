@@ -11,8 +11,9 @@ import (
 )
 
 type Service struct {
-	Repo  Repository
-	Blobs media.Blobs
+	Repo    Repository
+	Blobs   media.Blobs
+	Billing Billing // nil when memberships are off
 }
 
 var extOf = map[string]string{"image/webp": ".webp", "video/mp4": ".mp4"}
@@ -59,8 +60,13 @@ func (s *Service) Erase(ctx context.Context, user, confirmHandle string) error {
 	if err != nil {
 		return err
 	}
-	// Files first: once the rows are gone nothing knows about them. If this fails, the user can simply try again.
+	// Payments and files first: once the rows are gone nothing knows about them. If this fails, the user can simply try again.
 	ctx = context.WithoutCancel(ctx) // finish even if they close the page
+	if s.Billing != nil {
+		if err := s.Billing.Close(ctx, user); err != nil {
+			return err
+		}
+	}
 	if err := s.Blobs.Delete(ctx, keys...); err != nil {
 		return err
 	}
