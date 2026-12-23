@@ -164,15 +164,20 @@ func (r Repo) CommunityMembers(ctx context.Context, community string) ([]string,
 	return pg.Strings(ctx, r.DB, `select user_id from community_members where community_id = $1 and status = 'active'`, community)
 }
 
-// PollReminders reads who has been reminded from their notifications, so a restart neither repeats nor skips anyone.
-func (r Repo) PollReminders(ctx context.Context) ([]posts.PollReminder, error) {
-	return pg.List(ctx, r.DB, func(row pg.Row) (x posts.PollReminder, err error) {
-		return x, row.Scan(&x.PostID, &x.AuthorID, &x.UserID)
-	}, `select p.id, p.author_id, m.user_id from polls l join posts p on p.id = l.post_id
-		join community_members m on m.community_id = p.target_id and m.status = 'active' and m.user_id <> p.author_id
-		where l.ends_at > now() and l.ends_at <= now() + interval '1 day'
-		and not exists (select 1 from poll_votes v where v.post_id = p.id and v.user_id = m.user_id)
-		and not exists (select 1 from notifications n where n.user_id = m.user_id and n.kind = 'poll_ending' and n.subject_id = p.id)`)
+// PollNotices reads who has been told from their notifications, so a restart neither repeats nor skips anyone.
+// Results go out for a day after the end, to those who were members by then, if anyone voted.
+func (r Repo) PollNotices(ctx context.Context) ([]posts.PollNotice, error) {
+	return pg.List(ctx, r.DB, func(row pg.Row) (x posts.PollNotice, err error) {
+		return x, row.Scan(&x.Kind, &x.PostID, &x.AuthorID, &x.UserID)
+	}, `select k.kind, p.id, p.author_id, m.user_id from polls l join posts p on p.id = l.post_id
+		join community_members m on m.community_id = p.target_id and m.status = 'active'
+		cross join lateral (select case when l.ends_at > now() then 'poll_ending' else 'poll_result' end) k(kind)
+		where l.ends_at between now() - interval '1 day' and now() + interval '1 day'
+		and case k.kind
+			when 'poll_ending' then m.user_id <> p.author_id
+				and not exists (select 1 from poll_votes v where v.post_id = p.id and v.user_id = m.user_id)
+			else m.created_at < l.ends_at and exists (select 1 from poll_votes v where v.post_id = p.id) end
+		and not exists (select 1 from notifications n where n.user_id = m.user_id and n.kind = k.kind and n.subject_id = p.id)`)
 }
 
 func (r Repo) Vote(ctx context.Context, user, postID string, choice int) (bool, error) {

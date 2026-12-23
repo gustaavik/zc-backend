@@ -99,32 +99,32 @@ func TestPolls(t *testing.T) {
 		t.Fatalf("poll %+v", p.Poll)
 	}
 
-	reminded := func(want ...string) {
+	due := func(kind string, want ...string) {
 		t.Helper()
-		due, err := svc.Repo.PollReminders(ctx)
+		notices, err := svc.Repo.PollNotices(ctx)
 		must(err)
 		var got []string
-		for _, r := range due {
-			if r.PostID == p.ID { // other tests share the database
+		for _, r := range notices {
+			if r.PostID == p.ID && r.Kind == kind { // other tests share the database
 				got = append(got, r.UserID)
 			}
 		}
 		slices.Sort(got)
 		slices.Sort(want)
 		if !slices.Equal(got, want) {
-			t.Errorf("reminders due to %v, want %v", got, want)
+			t.Errorf("%s due to %v, want %v", kind, got, want)
 		}
 	}
 	late := user("lat")
 	_, err = pool.Exec(ctx, `insert into community_members (community_id, user_id) values ($1, $2)`, club, late)
 	must(err)
-	reminded() // a week left
+	due("poll_ending") // a week left
 	_, err = pool.Exec(ctx, `update polls set ends_at = now() + interval '23 hours' where post_id = $1`, p.ID)
 	must(err)
-	reminded(fan, late) // not the author, nor someone who isn't let in
+	due("poll_ending", fan, late) // not the author, nor someone who isn't let in
 	_, _, err = notificationpg.Repo{DB: pg.New(pool)}.Insert(ctx, late, owner, "poll_ending", "post", p.ID)
 	must(err)
-	reminded(fan)
+	due("poll_ending", fan)
 
 	votes := func(p posts.Post, choice int, want ...int) {
 		t.Helper()
@@ -135,7 +135,7 @@ func TestPolls(t *testing.T) {
 	p, err = svc.Vote(ctx, fan, p.ID, 2)
 	must(err)
 	votes(p, 2, 0, 0, 1)
-	reminded() // voted, or already told
+	due("poll_ending") // voted, or already told
 	p, err = svc.Vote(ctx, owner, p.ID, 0)
 	must(err)
 	votes(p, 0, 1, 0, 1)
@@ -160,6 +160,24 @@ func TestPolls(t *testing.T) {
 		}
 	}
 	_, err = pool.Exec(ctx, `update polls set ends_at = now() where post_id = $1`, p.ID)
+	must(err)
+	due("poll_ending")
+	due("poll_result", owner, fan, late)
+	inbox := notificationpg.Repo{DB: pg.New(pool)}
+	winner, _, err := inbox.Insert(ctx, fan, owner, "poll_result", "post", p.ID)
+	must(err)
+	if winner != "Mørkt tema" {
+		t.Errorf("winner %q", winner)
+	}
+	due("poll_result", owner, late)
+	_, err = pool.Exec(ctx, `update poll_votes set choice = 2 where post_id = $1 and user_id = $2`, p.ID, fan)
+	must(err)
+	ns, err := inbox.List(ctx, fan, core.Page{Limit: 1})
+	must(err)
+	if len(ns) != 1 || ns[0].Winner == nil || *ns[0].Winner != "Mørkt tema, Kalender" {
+		t.Errorf("tie: %+v", ns)
+	}
+	_, err = pool.Exec(ctx, `update poll_votes set choice = 0 where post_id = $1`, p.ID)
 	must(err)
 	if _, err := svc.Vote(ctx, fan, p.ID, 1); code(err) != "poll_closed" {
 		t.Errorf("vote after the end: %v", err)

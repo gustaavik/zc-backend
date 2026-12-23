@@ -143,17 +143,17 @@ func (s *Service) notifyPoll(ctx context.Context, author, community, postID stri
 	}
 }
 
-// RunReminders reminds members once, in the last day of a poll they haven't voted in. It checks every hour.
-func (s *Service) RunReminders(ctx context.Context) {
-	t := time.NewTicker(time.Hour)
+// RunPollNotices reminds members to vote before a poll ends and tells them the result after.
+func (s *Service) RunPollNotices(ctx context.Context) {
+	t := time.NewTicker(5 * time.Minute)
 	defer t.Stop()
 	for {
-		due, err := s.Repo.PollReminders(ctx)
+		due, err := s.Repo.PollNotices(ctx)
 		if err != nil && !errors.Is(err, context.Canceled) {
-			slog.Error("poll reminders failed", "err", err)
+			slog.Error("poll notices failed", "err", err)
 		}
 		for _, r := range due {
-			s.Notify.Notify(ctx, r.UserID, r.AuthorID, "poll_ending", "post", r.PostID)
+			s.Notify.Notify(ctx, r.UserID, r.AuthorID, r.Kind, "post", r.PostID)
 		}
 		select {
 		case <-ctx.Done():

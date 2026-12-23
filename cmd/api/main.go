@@ -182,7 +182,7 @@ func run() error {
 
 	userRepo, postRepo, communityRepo, eventRepo := userpg.Repo{DB: db}, postpg.Repo{DB: db}, communitypg.Repo{DB: db}, eventpg.Repo{DB: db}
 	postSvc := &posts.Service{Repo: postRepo, Notify: notify, Tracks: deezer.Client{}}
-	go postSvc.RunReminders(ctx)
+	go postSvc.RunPollNotices(ctx)
 	listingRepo := marketpg.Listings{DB: db}
 	listingSvc := &marketplace.ListingService{Repo: listingRepo}
 	var paymentSvc *marketplace.PaymentService

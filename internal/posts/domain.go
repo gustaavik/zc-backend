@@ -42,8 +42,8 @@ type Poll struct {
 // ShowsResults hides how others voted until the viewer has, so the count doesn't sway them.
 func (p Poll) ShowsResults() bool { return p.Closed || p.MyChoice != nil }
 
-// PollReminder is due to a member who hasn't voted in a poll that ends within a day.
-type PollReminder struct{ PostID, AuthorID, UserID string }
+// PollNotice is due to a member: poll_ending in a poll's last day if they haven't voted, poll_result once it has ended.
+type PollNotice struct{ Kind, PostID, AuthorID, UserID string }
 
 type NewPoll struct {
 	Options []string
@@ -123,8 +123,8 @@ type Repository interface {
 	CanPoll(ctx context.Context, user, ttype, tid string) (bool, error)
 	// CommunityMembers returns the ids of a community's active members.
 	CommunityMembers(ctx context.Context, community string) ([]string, error)
-	// PollReminders lists the reminders that are due and haven't been sent.
-	PollReminders(ctx context.Context) ([]PollReminder, error)
+	// PollNotices lists the notices that are due and haven't been sent.
+	PollNotices(ctx context.Context) ([]PollNotice, error)
 	// Vote sets or changes user's choice; false when the poll has ended.
 	Vote(ctx context.Context, user, postID string, choice int) (open bool, err error)
 	OwnsMedia(ctx context.Context, user string, ids []string) (bool, error)
