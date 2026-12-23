@@ -10,7 +10,7 @@ import (
 	"zencial/internal/platform/pg"
 )
 
-type Repo struct{ DB pg.DB }
+type Repo struct{ pg.DB } // embedded for IsAdmin
 
 var _ invites.Repository = Repo{}
 
@@ -48,9 +48,4 @@ func (r Repo) Revoke(ctx context.Context, id string) error {
 		return core.ErrNotFound
 	}
 	return err
-}
-
-func (r Repo) IsAdmin(ctx context.Context, user string) (ok bool, err error) {
-	err = r.DB.QueryRow(ctx, `select is_admin from users where id = $1`, user).Scan(&ok)
-	return
 }

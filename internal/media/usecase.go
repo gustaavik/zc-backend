@@ -21,6 +21,9 @@ type Service struct {
 	Codec Transcoder
 }
 
+// converting caps image conversions at once: decoding one 50 MP photo takes about 200 MB.
+var converting = make(chan struct{}, 2)
+
 var imageTypes = map[string]bool{"image/jpeg": true, "image/png": true, "image/gif": true, "image/webp": true}
 
 func newKey(prefix string) string {
@@ -91,6 +94,12 @@ func (s *Service) uploadImage(ctx context.Context, ownerID, path, mime string, s
 	if p.Width*p.Height > maxPixels {
 		return Media{}, core.Invalid("image_too_large")
 	}
+	select {
+	case converting <- struct{}{}:
+		defer func() { <-converting }()
+	case <-ctx.Done():
+		return Media{}, ctx.Err()
+	}
 	out := path + ".webp"
 	defer os.Remove(out)
 	if err := s.Codec.ToWebP(ctx, path, out, mime == "image/gif"); err != nil {
@@ -98,6 +107,14 @@ func (s *Service) uploadImage(ctx context.Context, ownerID, path, mime string, s
 		return Media{}, core.Invalid("media_type")
 	}
 	w, h := fit(p.Width, p.Height, 2048)
+	// Phone photos are often stored sideways with an EXIF rotation, which the conversion applies: measure the result.
+	// GIFs have no EXIF, and production's ffprobe can't read the animated WebP they become.
+	if mime != "image/gif" {
+		if p, err = s.Codec.Probe(ctx, out); err != nil {
+			return Media{}, err
+		}
+		w, h = p.Width, p.Height
+	}
 	m := Media{OwnerID: ownerID, Kind: "image", Status: "ready", Mime: "image/webp", Key: newKey("media/"), Size: size, Width: w, Height: h}
 	m.OutKey = m.Key
 	if err := s.putFile(ctx, m.Key, m.Mime, out); err != nil {
@@ -205,7 +222,6 @@ func (s *Service) processVideo(ctx context.Context, m Media) error {
 	return s.Blobs.Delete(ctx, m.Key)
 }
 
-// Open returns the processed blob for a media id; variant "poster" gives a video's poster frame.
 // RunCleanup deletes uploads that were never attached to anything within a day, hourly.
 func (s *Service) RunCleanup(ctx context.Context) {
 	t := time.NewTicker(time.Hour)
@@ -228,6 +244,7 @@ func (s *Service) RunCleanup(ctx context.Context) {
 	}
 }
 
+// Open returns the processed blob for a media id; variant "poster" gives a video's poster frame.
 func (s *Service) Open(ctx context.Context, id, variant, rng string) (*Object, error) {
 	m, err := s.Repo.Get(ctx, id)
 	if err != nil {

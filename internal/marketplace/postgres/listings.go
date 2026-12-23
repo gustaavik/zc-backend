@@ -8,7 +8,7 @@ import (
 	"zencial/internal/platform/pg"
 )
 
-type Listings struct{ DB pg.DB }
+type Listings struct{ pg.DB } // embedded for IsAdmin
 
 var _ marketplace.ListingRepository = Listings{}
 
@@ -121,11 +121,6 @@ func (r Listings) SellerID(ctx context.Context, id string) (seller string, err e
 
 func (r Listings) HasOpenOrder(ctx context.Context, id string) (open bool, err error) {
 	err = r.DB.QueryRow(ctx, `select exists (select 1 from order_state where listing_id = $1 and status in ('pending', 'paid', 'shipped'))`, id).Scan(&open)
-	return
-}
-
-func (r Listings) IsAdmin(ctx context.Context, user string) (ok bool, err error) {
-	err = r.DB.QueryRow(ctx, `select is_admin from users where id = $1`, user).Scan(&ok)
 	return
 }
 

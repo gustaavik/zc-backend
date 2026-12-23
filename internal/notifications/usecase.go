@@ -2,6 +2,7 @@ package notifications
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 
 	"zencial/internal/core"
@@ -18,6 +19,9 @@ var _ core.Notifier = (*Service)(nil)
 // Notify never fails the caller: a lost notification beats a failed comment.
 func (s *Service) Notify(ctx context.Context, userID, actorID, kind, subjectType, subjectID string) {
 	actorName, url, err := s.Repo.Insert(ctx, userID, actorID, kind, subjectType, subjectID)
+	if errors.Is(err, core.ErrNotFound) {
+		return
+	}
 	if err != nil {
 		slog.Warn("notify failed", "err", err)
 		return

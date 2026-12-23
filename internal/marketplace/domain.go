@@ -60,6 +60,17 @@ type Order struct {
 // AutoRelease is when the seller gets paid if the buyer doesn't confirm or complain.
 const AutoRelease = 7 * 24 * time.Hour
 
+// AutoRefund is when the buyer gets the money back if the seller never marks a paid order as shipped.
+const AutoRefund = 14 * 24 * time.Hour
+
+func (o Order) AutoRefundAt() *time.Time {
+	if o.PaidAt == nil {
+		return nil
+	}
+	t := o.PaidAt.Add(AutoRefund)
+	return &t
+}
+
 func (o Order) AutoReleaseAt() *time.Time {
 	if o.ShippedAt == nil {
 		return nil
@@ -123,6 +134,10 @@ type OrderRepository interface {
 	Complete(ctx context.Context, o LockedOrder, transferID string) error
 	Refund(ctx context.Context, o LockedOrder) error
 	ShippedBefore(ctx context.Context, t time.Time) ([]string, error)
+	// UnshippedSince lists orders paid before t that are still waiting to be shipped.
+	UnshippedSince(ctx context.Context, t time.Time) ([]string, error)
+	// CancelStale cancels orders older than t that never got a checkout, so nobody can pay for them.
+	CancelStale(ctx context.Context, t time.Time) error
 
 	// ClaimEvent records a payment event; false means it was handled before.
 	ClaimEvent(ctx context.Context, id string) (bool, error)

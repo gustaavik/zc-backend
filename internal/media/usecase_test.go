@@ -2,6 +2,7 @@ package media
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -25,5 +26,38 @@ func TestUploadRefusesPixelBombs(t *testing.T) {
 	_, err := s.Upload(context.Background(), "u", path, 8)
 	if err == nil || err.Error() != core.Invalid("image_too_large").Error() {
 		t.Fatalf("got %v", err)
+	}
+}
+
+// sidewaysCodec is a phone photo: stored landscape, upright once converted.
+type sidewaysCodec struct{ Transcoder }
+
+func (sidewaysCodec) Probe(_ context.Context, path string) (Probe, error) {
+	if filepath.Ext(path) == ".webp" {
+		return Probe{Width: 1536, Height: 2048}, nil
+	}
+	return Probe{Width: 4000, Height: 3000}, nil
+}
+func (sidewaysCodec) ToWebP(_ context.Context, _, out string, _ bool) error {
+	return os.WriteFile(out, []byte("x"), 0o600)
+}
+
+type noBlobs struct{ Blobs }
+
+func (noBlobs) Put(context.Context, string, string, io.ReadSeeker, int64) error { return nil }
+
+type noRepo struct{ Repository }
+
+func (noRepo) Create(context.Context, Media) (string, error) { return "m", nil }
+
+func TestRotatedPhotoKeepsItsShownSize(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "photo")
+	if err := os.WriteFile(path, []byte("\xff\xd8\xff\xe0"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := &Service{Codec: sidewaysCodec{}, Blobs: noBlobs{}, Repo: noRepo{}}
+	m, err := s.Upload(context.Background(), "u", path, 4)
+	if err != nil || m.Width != 1536 || m.Height != 2048 {
+		t.Fatalf("%dx%d, %v", m.Width, m.Height, err)
 	}
 }

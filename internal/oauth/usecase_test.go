@@ -57,29 +57,30 @@ func TestOAuthDoesNotJoinPasswordAccounts(t *testing.T) {
 
 type appRepo struct {
 	fakeRepo
-	codes map[string][2]string
+	codes map[string]AppCode
+	link  *string
 }
 
 func (f *appRepo) TakeState(context.Context, string, string) (State, error) {
 	sum := sha256.Sum256([]byte("verifier"))
-	return State{AppChallenge: base64.RawURLEncoding.EncodeToString(sum[:])}, nil
+	return State{AppChallenge: base64.RawURLEncoding.EncodeToString(sum[:]), LinkUser: f.link}, nil
 }
-func (f *appRepo) SaveAppCode(_ context.Context, code, session, challenge string, _ time.Time) error {
-	f.codes[code] = [2]string{session, challenge}
+func (f *appRepo) SaveAppCode(_ context.Context, code string, c AppCode, _ time.Time) error {
+	f.codes[code] = c
 	return nil
 }
-func (f *appRepo) TakeAppCode(_ context.Context, code string) (string, string, error) {
+func (f *appRepo) TakeAppCode(_ context.Context, code string) (AppCode, error) {
 	c, ok := f.codes[code]
 	if !ok {
-		return "", "", core.ErrNotFound
+		return AppCode{}, core.ErrNotFound
 	}
 	delete(f.codes, code)
-	return c[0], c[1], nil
+	return c, nil
 }
 
 // The app gets a one-time code, never the session in the redirect, and only the right verifier redeems it.
 func TestAppCodeNeedsVerifier(t *testing.T) {
-	repo := &appRepo{codes: map[string][2]string{}}
+	repo := &appRepo{codes: map[string]AppCode{}}
 	s := &Service{Repo: repo, Sessions: fakeSessions{}, Providers: map[string]Provider{"google": fakeProvider{}}}
 	res, err := s.Callback(context.Background(), "google", Callback{State: "s", Code: "c"})
 	if err != nil || !res.App || res.Session != "" || res.AppCode == "" {
@@ -94,5 +95,40 @@ func TestAppCodeNeedsVerifier(t *testing.T) {
 	}
 	if _, err := s.Exchange(context.Background(), res.AppCode, "verifier"); err == nil {
 		t.Error("code redeemed twice")
+	}
+}
+
+type stateRepo struct{ fakeRepo }
+
+func (*stateRepo) TakeState(context.Context, string, string) (State, error) {
+	me := "attacker"
+	return State{State: "s", LinkUser: &me}, nil
+}
+
+// Someone lured into finishing a link they didn't start must not end up tied to the starter's account.
+func TestLinkNeedsTheBrowserThatStartedIt(t *testing.T) {
+	repo := &stateRepo{}
+	s := &Service{Repo: repo, Providers: map[string]Provider{"google": fakeProvider{}}}
+	for _, browser := range []string{"", "other"} {
+		if _, err := s.Callback(context.Background(), "google", Callback{State: "s", Code: "c", Browser: browser}); err == nil || repo.linked {
+			t.Fatalf("cookie %q: err %v, linked %v", browser, err, repo.linked)
+		}
+	}
+	if _, err := s.Callback(context.Background(), "google", Callback{State: "s", Code: "c", Browser: "s"}); err != nil || !repo.linked {
+		t.Fatalf("own flow: err %v, linked %v", err, repo.linked)
+	}
+}
+
+// The app's browser has no cookie, so nothing is linked until the app that started redeems the code.
+func TestAppLinksOnExchange(t *testing.T) {
+	me := "u1"
+	repo := &appRepo{codes: map[string]AppCode{}, link: &me}
+	s := &Service{Repo: repo, Providers: map[string]Provider{"google": fakeProvider{}}}
+	res, err := s.Callback(context.Background(), "google", Callback{State: "s", Code: "c"})
+	if err != nil || res.AppCode == "" || repo.linked {
+		t.Fatalf("callback: %+v, %v, linked %v", res, err, repo.linked)
+	}
+	if tok, err := s.Exchange(context.Background(), res.AppCode, "verifier"); err != nil || tok != "" || !repo.linked {
+		t.Fatalf("exchange: %q, %v, linked %v", tok, err, repo.linked)
 	}
 }

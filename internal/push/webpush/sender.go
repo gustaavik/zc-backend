@@ -4,6 +4,7 @@ package webpush
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 
@@ -29,7 +30,13 @@ func (s Sender) Send(ctx context.Context, sub push.Subscription, n push.Notifica
 		return false, err
 	}
 	res.Body.Close()
-	return res.StatusCode == http.StatusGone || res.StatusCode == http.StatusNotFound, nil
+	if res.StatusCode == http.StatusGone || res.StatusCode == http.StatusNotFound {
+		return true, nil
+	}
+	if res.StatusCode >= 300 {
+		return false, fmt.Errorf("web push: status %d", res.StatusCode)
+	}
+	return false, nil
 }
 
 // GenerateKeys returns a new VAPID key pair (public, private).

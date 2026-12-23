@@ -5,6 +5,7 @@ import (
 	"errors"
 	"maps"
 	"testing"
+	"time"
 
 	"zencial/internal/core"
 )
@@ -118,5 +119,56 @@ func TestWebhookIsRetriedAfterAFailure(t *testing.T) {
 	}
 	if err := s.HandleWebhook(ctx, nil, ""); err != nil || notify.n != 1 {
 		t.Fatalf("redelivery: %v, %d notifications", err, notify.n)
+	}
+}
+
+type oneListing struct{ ListingRepository }
+
+func (oneListing) Get(context.Context, string) (Listing, error) {
+	return Listing{ID: "l", Status: "active", SellerPayouts: true, PriceMinor: 100, Seller: core.UserRef{ID: "s"}}, nil
+}
+
+type brokenCheckout struct{ PaymentGateway }
+
+func (brokenCheckout) Checkout(context.Context, Checkout) (string, string, error) {
+	return "", "", context.Canceled
+}
+
+func (f *fakeOrders) Create(context.Context, NewOrder) (string, error) { return "o", nil }
+func (f *fakeOrders) Cancel(ctx context.Context, _ string) error {
+	if ctx.Err() == nil {
+		f.order.Status = "cancelled"
+	}
+	return ctx.Err()
+}
+func (f *fakeOrders) CancelStale(context.Context, time.Time) error { return nil }
+func (f *fakeOrders) ShippedBefore(context.Context, time.Time) ([]string, error) {
+	return nil, nil
+}
+func (f *fakeOrders) UnshippedSince(context.Context, time.Time) ([]string, error) {
+	return []string{"o"}, nil
+}
+
+// A buyer who leaves while the checkout is being made must not keep the listing held.
+func TestFailedCheckoutFreesTheListing(t *testing.T) {
+	s, orders, _ := newService("pending")
+	s.Listings, s.Gateway = oneListing{}, brokenCheckout{}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, _, err := s.Buy(ctx, "b", "l"); err == nil || orders.order.Status != "cancelled" {
+		t.Fatalf("err %v, order %s", err, orders.order.Status)
+	}
+}
+
+func TestUnshippedOrderIsRefunded(t *testing.T) {
+	s, orders, notify := newService("paid")
+	s.deadlines(context.Background(), time.Now())
+	if orders.order.Status != "refunded" || notify.n != 2 {
+		t.Fatalf("order %s, %d notifications", orders.order.Status, notify.n)
+	}
+	s, orders, _ = newService("shipped") // shipped just as the job ran
+	s.deadlines(context.Background(), time.Now())
+	if orders.order.Status != "shipped" {
+		t.Fatalf("shipped order became %s", orders.order.Status)
 	}
 }

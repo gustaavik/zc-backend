@@ -17,7 +17,7 @@ var _ gdpr.Repository = Repo{}
 // documents: each is one query returning JSON for user $1.
 var documents = map[string]string{
 	"profile.json": `select row_to_json(x) from (select id, email, handle, display_name, bio, location, locale, created_at, verified_at, email_verified_at, invite_id,
-		posts_visibility, friends_visibility, location_visibility, requests_from
+		posts_visibility, friends_visibility, location_visibility, requests_from, stripe_account_id, stripe_payouts_enabled
 		from users where id = $1) x`,
 	"posts.json":         `select coalesce(json_agg(x order by x.created_at), '[]') from (select id, target_type, target_id, body, shared_post_id, music_title, music_artist, created_at, edited_at from posts where author_id = $1 and deleted_at is null) x`,
 	"comments.json":      `select coalesce(json_agg(x order by x.created_at), '[]') from (select id, post_id, parent_id, body, created_at from comments where author_id = $1) x`,
@@ -25,6 +25,11 @@ var documents = map[string]string{
 	"friends.json":       `select coalesce(json_agg(x), '[]') from (select u.handle, u.display_name, f.status, f.created_at from friendships f join users u on u.id = case when f.requester_id = $1 then f.addressee_id else f.requester_id end where $1 in (f.requester_id, f.addressee_id)) x`,
 	"communities.json":   `select coalesce(json_agg(x), '[]') from (select c.slug, c.name, m.role, m.status, m.created_at from community_members m join communities c on c.id = m.community_id where m.user_id = $1) x`,
 	"events.json":        `select coalesce(json_agg(x), '[]') from (select e.id, e.title, e.starts_at, e.visibility, r.status, e.host_id = $1 as host from event_rsvps r join events e on e.id = r.event_id where r.user_id = $1) x`,
+	"hosted_events.json": `select coalesce(json_agg(x), '[]') from (select id, title, description, location, starts_at, ends_at, visibility, community_id, created_at from events where host_id = $1) x`,
+	"logins.json":        `select coalesce(json_agg(x), '[]') from (select provider, subject, created_at from oauth_identities where user_id = $1) x`,
+	"sessions.json":      `select coalesce(json_agg(x), '[]') from (select created_at, expires_at from sessions where user_id = $1) x`,
+	"push.json":          `select coalesce(json_agg(x), '[]') from (select endpoint, created_at from push_subscriptions where user_id = $1) x`,
+	"reports.json":       `select coalesce(json_agg(x), '[]') from (select subject_type, subject_id, reason, status, created_at from reports where reporter_id = $1) x`,
 	"event_invites.json": `select coalesce(json_agg(x), '[]') from (select e.id, e.title, e.starts_at, i.created_at as invited_at from event_invites i join events e on e.id = i.event_id where i.user_id = $1) x`,
 	"listings.json":      `select coalesce(json_agg(x), '[]') from (select id, title, description, price_minor, currency, category, condition, location, status, created_at from listings where seller_id = $1) x`,
 	"orders.json": `select coalesce(json_agg(x), '[]') from (select o.id, o.title, o.amount_minor, o.currency, o.status, o.created_at, case when o.buyer_id = $1 then 'buyer' else 'seller' end as role,

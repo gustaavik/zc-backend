@@ -13,6 +13,7 @@ import (
 	"zencial/internal/core"
 	"zencial/internal/marketplace"
 	"zencial/internal/marketplace/postgres"
+	moderationpg "zencial/internal/moderation/postgres"
 	"zencial/internal/platform/pg"
 	"zencial/internal/posts"
 	postspg "zencial/internal/posts/postgres"
@@ -98,5 +99,27 @@ func TestGroupListings(t *testing.T) {
 	must(svc.Delete(ctx, member, l.ID))
 	if n := inFeed(member); n != 0 {
 		t.Errorf("after delete, member's feed has %d listing posts", n)
+	}
+
+	// Removed by a moderator, its posts go too instead of staying behind empty.
+	l, err = svc.Create(ctx, member, f)
+	must(err)
+	_, err = moderationpg.Repo{DB: pg.New(pool)}.Remove(ctx, "listing", l.ID)
+	must(err)
+	if ps, err := feed.ByTarget(ctx, member, "community", group, core.Page{Limit: 10}); err != nil || len(ps) != 0 {
+		t.Errorf("after moderation, the group has %d posts (%v)", len(ps), err)
+	}
+
+	// A deleted post lets go of its media, so the orphan cleanup can remove the files.
+	var media, post string
+	must(pool.QueryRow(ctx, `insert into media (owner_id, kind, status, mime, key, size_bytes) values ($1, 'image', 'ready', 'image/webp', $2, 1) returning id`, member, "k"+sfx).Scan(&media))
+	must(pool.QueryRow(ctx, `insert into posts (author_id, target_type, target_id) values ($1, 'profile', $1) returning id`, member).Scan(&post))
+	_, err = pool.Exec(ctx, `insert into post_media (post_id, media_id, position) values ($1, $2, 0)`, post, media)
+	must(err)
+	must(feed.Delete(ctx, post))
+	var held bool
+	must(pool.QueryRow(ctx, `select exists (select 1 from post_media where media_id = $1)`, media).Scan(&held))
+	if held {
+		t.Error("deleted post still holds its media")
 	}
 }

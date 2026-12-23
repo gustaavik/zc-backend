@@ -16,7 +16,7 @@ type Repository interface {
 	Document(ctx context.Context, name, user string) ([]byte, error)
 	Media(ctx context.Context, user string) ([]StoredMedia, error)
 	Account(ctx context.Context, user string) (handle string, openOrders bool, err error)
-	// BlobKeys lists every stored object of the user's media, so they can be deleted after the rows.
+	// BlobKeys lists every stored object of the user's media, so they can be deleted before the rows.
 	BlobKeys(ctx context.Context, user string) ([]string, error)
 	// DeleteUser removes the account. Completed orders stay (bookkeeping) without the user link.
 	DeleteUser(ctx context.Context, user string) error

@@ -10,7 +10,7 @@ import (
 	"zencial/internal/platform/pg"
 )
 
-type Repo struct{ DB pg.DB }
+type Repo struct{ pg.DB } // embedded for IsAdmin
 
 var _ moderation.Repository = Repo{}
 
@@ -77,9 +77,14 @@ func (r Repo) Remove(ctx context.Context, stype, sid string) (keys []string, err
 				return err
 			}
 		}
+		if stype == "listing" { // the posts announcing it go too, as when the seller deletes it
+			if _, err := tx.Exec(ctx, `update posts set deleted_at = now() where listing_id = $1 and deleted_at is null`, sid); err != nil {
+				return err
+			}
+		}
 		n, err := tx.Exec(ctx, q, sid)
 		if err == nil && n == 0 && stype == "listing" {
-			return core.Conflict("orders_open") // rolls back the media delete too
+			return core.Conflict("orders_open") // rolls back the rest too
 		}
 		return err
 	})
@@ -93,11 +98,6 @@ func (r Repo) Close(ctx context.Context, stype, sid, by, status string) error {
 	_, err := r.DB.Exec(ctx, `update reports set status = $3, resolved_by = $2 where subject_type = $4 and subject_id = $1 and status = 'open'`,
 		sid, by, status, stype)
 	return err
-}
-
-func (r Repo) IsAdmin(ctx context.Context, user string) (ok bool, err error) {
-	err = r.DB.QueryRow(ctx, `select is_admin from users where id = $1`, user).Scan(&ok)
-	return
 }
 
 // authorOf finds who is answerable for each kind of subject.

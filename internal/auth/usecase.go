@@ -23,6 +23,8 @@ type Service struct {
 	Mail       Mailer
 	BaseURL    string
 	InviteOnly bool // beta: a new account needs an invite code
+	// Disconnect ends the user's live connections after a password reset; nil does nothing.
+	Disconnect func(userID string)
 }
 
 var handleRe = regexp.MustCompile(`^[A-Za-z0-9_]{3,30}$`)
@@ -136,7 +138,7 @@ func (s *Service) NewSession(ctx context.Context, userID string) (string, error)
 	return token, s.Repo.CreateSession(ctx, hashToken(token), userID, time.Now().Add(SessionTTL))
 }
 
-// RequestReset always succeeds so it can't be used to probe for accounts.
+// RequestReset always succeeds, and mails in the background, so neither its answer nor its timing tells whether an account exists.
 func (s *Service) RequestReset(ctx context.Context, email string) error {
 	id, _, err := s.Repo.UserByEmail(ctx, strings.TrimSpace(email))
 	if errors.Is(err, core.ErrNotFound) {
@@ -145,8 +147,17 @@ func (s *Service) RequestReset(ctx context.Context, email string) error {
 	if err != nil {
 		return err
 	}
+	go func() {
+		if err := s.sendReset(context.WithoutCancel(ctx), id, email); err != nil {
+			slog.Error("reset email failed", "user", id, "err", err)
+		}
+	}()
+	return nil
+}
+
+func (s *Service) sendReset(ctx context.Context, userID, email string) error {
 	token := newToken()
-	if err := s.Repo.CreateReset(ctx, hashToken(token), id, time.Now().Add(resetTTL)); err != nil {
+	if err := s.Repo.CreateReset(ctx, hashToken(token), userID, time.Now().Add(resetTTL)); err != nil {
 		return err
 	}
 	link := fmt.Sprintf("%s/reset?token=%s", s.BaseURL, token)
@@ -165,7 +176,13 @@ func (s *Service) ResetPassword(ctx context.Context, token, password string) err
 	if err != nil {
 		return err
 	}
-	return s.Repo.SetPassword(ctx, id, HashPassword(password))
+	if err := s.Repo.SetPassword(ctx, id, HashPassword(password)); err != nil {
+		return err
+	}
+	if s.Disconnect != nil {
+		s.Disconnect(id)
+	}
+	return nil
 }
 
 func newToken() string {

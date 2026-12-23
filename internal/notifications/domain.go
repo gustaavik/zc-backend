@@ -17,6 +17,7 @@ type Notification struct {
 
 type Repository interface {
 	// Insert stores the notification and returns the actor's name and profile path for the push text.
+	// core.ErrNotFound means it was left out: the same person's reactions to one post count once a day.
 	Insert(ctx context.Context, userID, actorID, kind, subjectType, subjectID string) (actorName, actorURL string, err error)
 	List(ctx context.Context, userID string, p core.Page) ([]Notification, error)
 	MarkAllRead(ctx context.Context, userID string) error

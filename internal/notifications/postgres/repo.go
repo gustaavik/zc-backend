@@ -15,8 +15,10 @@ var _ notifications.Repository = Repo{}
 
 func (r Repo) Insert(ctx context.Context, userID, actorID, kind, subjectType, subjectID string) (name, url string, err error) {
 	err = r.DB.QueryRow(ctx, `with n as (insert into notifications (user_id, actor_id, kind, subject_type, subject_id)
-			values ($1, $2, $3, $4, $5))
-		select display_name, '/u/' || handle from users where id = $2`, userID, actorID, kind, subjectType, subjectID).
+			select $1, $2, $3, $4, $5 where $3 <> 'reaction' or not exists (select 1 from notifications
+				where user_id = $1 and actor_id = $2 and kind = $3 and subject_id = $5 and created_at > now() - interval '1 day')
+			returning 1)
+		select display_name, '/u/' || handle from users where id = $2 and exists (select 1 from n)`, userID, actorID, kind, subjectType, subjectID).
 		Scan(&name, &url)
 	return
 }

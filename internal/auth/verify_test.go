@@ -78,3 +78,27 @@ func TestSignupNeedsInvite(t *testing.T) {
 		t.Fatalf("want invite_required, got %v", err)
 	}
 }
+
+type resetRepo struct{ Repository }
+
+func (resetRepo) UserByEmail(context.Context, string) (string, string, error)  { return "u", "", nil }
+func (resetRepo) CreateReset(context.Context, []byte, string, time.Time) error { return nil }
+
+type slowMail struct{ release, sent chan struct{} }
+
+func (m slowMail) Send(string, string, string) error { <-m.release; close(m.sent); return nil }
+
+// Waiting for the mail server would show that the account exists.
+func TestResetDoesNotWaitForTheMail(t *testing.T) {
+	m := slowMail{make(chan struct{}), make(chan struct{})}
+	s := &Service{Repo: resetRepo{}, Mail: m}
+	if err := s.RequestReset(context.Background(), "a@example.dk"); err != nil { // hangs here if it waits
+		t.Fatal(err)
+	}
+	close(m.release)
+	select {
+	case <-m.sent:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no mail sent")
+	}
+}

@@ -20,11 +20,13 @@ var _ marketplace.PaymentGateway = Gateway{}
 
 // CreateAccount makes a Danish Express account that can receive transfers.
 func (g Gateway) CreateAccount(ctx context.Context, userID, email string) (string, error) {
-	a, err := g.Client.V1Accounts.Create(ctx, &stripe.AccountCreateParams{
+	params := &stripe.AccountCreateParams{
 		Type: stripe.String("express"), Country: stripe.String("DK"), Email: stripe.String(email),
 		Capabilities: &stripe.AccountCreateCapabilitiesParams{Transfers: &stripe.AccountCreateCapabilitiesTransfersParams{Requested: stripe.Bool(true)}},
 		Metadata:     map[string]string{"user_id": userID},
-	})
+	}
+	params.SetIdempotencyKey("account-" + userID) // a double click must not open two accounts
+	a, err := g.Client.V1Accounts.Create(ctx, params)
 	if err != nil {
 		return "", err
 	}

@@ -59,14 +59,11 @@ func (s *Service) Erase(ctx context.Context, user, confirmHandle string) error {
 	if err != nil {
 		return err
 	}
-	// Owned communities go too; their members lose them, which the owner accepted by deleting.
-	if err := s.Repo.DeleteUser(ctx, user); err != nil {
+	// Files first: once the rows are gone nothing knows about them. If this fails, the user can simply try again.
+	ctx = context.WithoutCancel(ctx) // finish even if they close the page
+	if err := s.Blobs.Delete(ctx, keys...); err != nil {
 		return err
 	}
-	go func() {
-		if err := s.Blobs.Delete(context.WithoutCancel(ctx), keys...); err != nil {
-			slog.Error("blob delete failed; orphans left in bucket", "user", user, "err", err)
-		}
-	}()
-	return nil
+	// Owned communities go too; their members lose them, which the owner accepted by deleting.
+	return s.Repo.DeleteUser(ctx, user)
 }

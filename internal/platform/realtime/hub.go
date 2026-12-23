@@ -20,7 +20,7 @@ type Hub struct {
 	Origins []string // allowed Origin hosts, e.g. "zencial.net", "localhost:5173"
 
 	mu    sync.Mutex
-	conns map[string]map[chan []byte]struct{}
+	conns map[string]map[chan []byte]context.CancelFunc
 }
 
 // Send delivers an event to every open tab of a user. Slow tabs drop events.
@@ -39,16 +39,25 @@ func (h *Hub) Send(userID string, event any) {
 	}
 }
 
-func (h *Hub) add(userID string, ch chan []byte) {
+// Close ends every open socket of a user, for when their sessions end. Tabs still logged in reconnect.
+func (h *Hub) Close(userID string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, stop := range h.conns[userID] {
+		stop()
+	}
+}
+
+func (h *Hub) add(userID string, ch chan []byte, stop context.CancelFunc) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.conns == nil {
-		h.conns = map[string]map[chan []byte]struct{}{}
+		h.conns = map[string]map[chan []byte]context.CancelFunc{}
 	}
 	if h.conns[userID] == nil {
-		h.conns[userID] = map[chan []byte]struct{}{}
+		h.conns[userID] = map[chan []byte]context.CancelFunc{}
 	}
-	h.conns[userID][ch] = struct{}{}
+	h.conns[userID][ch] = stop
 }
 
 func (h *Hub) remove(userID string, ch chan []byte) {
@@ -73,10 +82,12 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer c.CloseNow()
 	ch := make(chan []byte, 32)
-	h.add(userID, ch)
+	ctx, stop := context.WithCancel(r.Context())
+	defer stop()
+	h.add(userID, ch, stop)
 	defer h.remove(userID, ch)
 
-	ctx := c.CloseRead(r.Context()) // we ignore client frames; ctx ends when the client leaves
+	ctx = c.CloseRead(ctx) // we ignore client frames; ctx ends when the client leaves
 	ping := time.NewTicker(30 * time.Second)
 	defer ping.Stop()
 	for {

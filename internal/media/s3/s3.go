@@ -4,8 +4,10 @@ package s3
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
+	"sync"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials"
@@ -74,14 +76,23 @@ func (s *S3) Get(ctx context.Context, key, rng string) (*media.Object, error) {
 	}, nil
 }
 
+// Delete tries every key, a few at a time, and reports the ones that failed.
 func (s *S3) Delete(ctx context.Context, keys ...string) error {
-	for _, k := range keys {
+	errs := make([]error, len(keys))
+	slots := make(chan struct{}, 8)
+	var wg sync.WaitGroup
+	for i, k := range keys {
 		if k == "" {
 			continue
 		}
-		if _, err := s.client.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: &s.bucket, Key: &k}); err != nil {
-			return err
-		}
+		slots <- struct{}{}
+		wg.Go(func() {
+			defer func() { <-slots }()
+			if _, err := s.client.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: &s.bucket, Key: &k}); err != nil {
+				errs[i] = fmt.Errorf("%s: %w", k, err)
+			}
+		})
 	}
-	return nil
+	wg.Wait()
+	return errors.Join(errs...)
 }

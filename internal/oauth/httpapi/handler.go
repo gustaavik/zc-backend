@@ -40,20 +40,35 @@ func (h *Handler) exchange(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	if token == "" { // linked to the logged-in user, whose session stays the same
+		token = authhttp.Token(r)
+	}
 	return httpx.OK(w, map[string]string{"token": token})
 }
 
 func (h *Handler) start(w http.ResponseWriter, r *http.Request) error {
 	q := r.URL.Query()
-	url, err := h.Svc.Start(r.Context(), chi.URLParam(r, "provider"), httpx.Me(r), q.Get("next"), q.Get("invite"), q.Get("app_challenge"))
+	url, state, err := h.Svc.Start(r.Context(), chi.URLParam(r, "provider"), httpx.Me(r), q.Get("next"), q.Get("invite"), q.Get("app_challenge"))
 	if err != nil {
 		return err
 	}
 	if authhttp.IsApp(r) { // the app fetches this with its bearer token, then opens the URL in the browser
 		return httpx.OK(w, map[string]string{"url": url})
 	}
+	h.setState(w, state, 600)
 	http.Redirect(w, r, url, http.StatusFound)
 	return nil
+}
+
+const stateCookie = "zc_oauth"
+
+// setState ties the flow to this browser; maxAge -1 clears it.
+func (h *Handler) setState(w http.ResponseWriter, state string, maxAge int) {
+	c := &http.Cookie{Name: stateCookie, Value: state, Path: "/api/auth/oauth", MaxAge: maxAge, HttpOnly: true, SameSite: http.SameSiteLaxMode}
+	if h.SecureCookie {
+		c.Secure, c.SameSite = true, http.SameSiteNoneMode // Apple returns with a cross-site POST, which Lax cookies miss
+	}
+	http.SetCookie(w, c)
 }
 
 func (h *Handler) callback(w http.ResponseWriter, r *http.Request) error {
@@ -62,7 +77,12 @@ func (h *Handler) callback(w http.ResponseWriter, r *http.Request) error {
 		return core.ErrNotFound
 	}
 	r.ParseForm() // Apple posts the code; others use the query string
-	res, err := h.Svc.Callback(r.Context(), name, oauth.Callback{State: r.Form.Get("state"), Code: r.Form.Get("code"), Error: r.Form.Get("error")})
+	browser := ""
+	if c, err := r.Cookie(stateCookie); err == nil {
+		browser = c.Value
+		h.setState(w, "", -1)
+	}
+	res, err := h.Svc.Callback(r.Context(), name, oauth.Callback{Browser: browser, State: r.Form.Get("state"), Code: r.Form.Get("code"), Error: r.Form.Get("error")})
 	var e *core.Error
 	if res.App {
 		dest := appReturn + "?ok=1"

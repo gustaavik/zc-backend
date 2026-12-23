@@ -142,6 +142,16 @@ func (r Orders) ShippedBefore(ctx context.Context, t time.Time) ([]string, error
 	return pg.Strings(ctx, r.DB, `select id from order_state where status = 'shipped' and shipped_at < $1`, t)
 }
 
+func (r Orders) UnshippedSince(ctx context.Context, t time.Time) ([]string, error) {
+	return pg.Strings(ctx, r.DB, `select id from order_state where status = 'paid' and paid_at < $1`, t)
+}
+
+func (r Orders) CancelStale(ctx context.Context, t time.Time) error {
+	_, err := r.DB.Exec(ctx, `insert into order_events (order_id, status)
+		select id, 'cancelled' from order_state where status = 'pending' and checkout_session is null and created_at < $1`, t)
+	return err
+}
+
 func (r Orders) ClaimEvent(ctx context.Context, id string) (bool, error) {
 	n, err := r.DB.Exec(ctx, `insert into stripe_events (id) values ($1) on conflict do nothing`, id)
 	return n == 1, err
