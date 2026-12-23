@@ -163,3 +163,26 @@ func TestEditCannotEmptyAPost(t *testing.T) {
 		t.Errorf("photo without text: %v", err)
 	}
 }
+
+func TestPollValid(t *testing.T) {
+	long := string(make([]rune, 101))
+	for _, c := range []struct {
+		options []string
+		days    int
+		want    bool
+	}{
+		{[]string{"A", "B"}, 7, true},
+		{[]string{"1", "2", "3", "4", "5", "6"}, 30, true},
+		{[]string{"A"}, 7, false},
+		{[]string{"1", "2", "3", "4", "5", "6", "7"}, 7, false},
+		{[]string{"A", " "}, 7, false},
+		{[]string{"Ja", " ja"}, 7, false},
+		{[]string{"A", "x" + long}, 7, false},
+		{[]string{"A", "B"}, 0, false},
+		{[]string{"A", "B"}, 31, false},
+	} {
+		if got := (&NewPoll{Options: c.options, Days: c.days}).valid(); got != c.want {
+			t.Errorf("%q for %d days: %v", c.options, c.days, got)
+		}
+	}
+}

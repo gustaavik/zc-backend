@@ -14,7 +14,13 @@ type Community struct {
 	CreatedAt                               time.Time
 	MemberCount                             int
 	MyRole                                  *string // owner, moderator, member, pending, or nil when not joined
+	ViewerSupports                          bool    // the viewer has a paid membership
 }
+
+// SupportersOnly communities let supporters in without approval, and nobody else.
+func (c Community) SupportersOnly() bool { return c.Slug == core.SupporterCommunity }
+
+func (c Community) CanJoin() bool { return !c.SupportersOnly() || c.ViewerSupports }
 
 type Member struct {
 	User core.UserRef
@@ -33,6 +39,7 @@ type ListQuery struct {
 }
 
 type Repository interface {
+	IsAdmin(ctx context.Context, user string) (bool, error)
 	List(ctx context.Context, viewer string, q ListQuery) ([]Community, error)
 	Search(ctx context.Context, viewer, q string, limit int) ([]Community, error)
 	Get(ctx context.Context, viewer, slug string) (Community, error)
@@ -41,7 +48,7 @@ type Repository interface {
 	// Role is the user's active role, or "" when not an active member.
 	Role(ctx context.Context, user, slug string) (id, role string, err error)
 	Update(ctx context.Context, id, by string, f Fields) error
-	// Join is instant for public communities and a request for private ones.
+	// Join is instant for public communities and the supporters' one, and a request for private ones.
 	Join(ctx context.Context, user, slug string) error
 	Leave(ctx context.Context, id, user string) error
 	Members(ctx context.Context, id, status string) ([]Member, error)

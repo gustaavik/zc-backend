@@ -5,6 +5,7 @@ import (
 	"context"
 
 	"zencial/internal/communities"
+	"zencial/internal/core"
 	"zencial/internal/platform/pg"
 )
 
@@ -12,14 +13,17 @@ type Repo struct{ DB pg.DB }
 
 var _ communities.Repository = Repo{}
 
+func (r Repo) IsAdmin(ctx context.Context, user string) (bool, error) { return r.DB.IsAdmin(ctx, user) }
+
 const cols = `c.id, c.slug, c.name, c.description, c.visibility, c.avatar_id, c.cover_id, c.created_at,
 	(select count(*) from community_members m where m.community_id = c.id and m.status = 'active'),
 	(select case when m.status = 'pending' then 'pending' else m.role end from community_members m
-		where m.community_id = c.id and m.user_id = $1)`
+		where m.community_id = c.id and m.user_id = $1),
+	exists (select 1 from users v where v.id = $1 and v.supporter_until > now())`
 
 func scan(r pg.Row) (c communities.Community, err error) {
 	return c, r.Scan(&c.ID, &c.Slug, &c.Name, &c.Description, &c.Visibility, &c.AvatarID, &c.CoverID, &c.CreatedAt,
-		&c.MemberCount, &c.MyRole)
+		&c.MemberCount, &c.MyRole, &c.ViewerSupports)
 }
 
 func (r Repo) List(ctx context.Context, viewer string, q communities.ListQuery) ([]communities.Community, error) {
@@ -81,8 +85,8 @@ func (r Repo) Update(ctx context.Context, id, by string, f communities.Fields) e
 
 func (r Repo) Join(ctx context.Context, user, slug string) error {
 	_, err := r.DB.Exec(ctx, `insert into community_members (community_id, user_id, status)
-		select c.id, $1, case c.visibility when 'public' then 'active' else 'pending' end from communities c where c.slug = $2
-		on conflict do nothing`, user, slug)
+		select c.id, $1, case when c.visibility = 'public' or c.slug = $3 then 'active' else 'pending' end from communities c where c.slug = $2
+		on conflict do nothing`, user, slug, core.SupporterCommunity)
 	return err
 }
 

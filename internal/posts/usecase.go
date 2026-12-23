@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
+	"unicode/utf8"
 
 	"zencial/internal/core"
 )
@@ -64,6 +66,16 @@ func (s *Service) Create(ctx context.Context, p NewPost) (Post, error) {
 	if !ok {
 		return Post{}, core.ErrForbidden
 	}
+	if p.Poll != nil {
+		if ok, err := s.Repo.CanPoll(ctx, p.AuthorID, p.TargetType, p.TargetID); err != nil {
+			return Post{}, err
+		} else if !ok {
+			return Post{}, core.ErrForbidden
+		}
+		if p.Body == "" || !p.Poll.valid() {
+			return Post{}, core.Invalid("poll_invalid")
+		}
+	}
 	if len(p.MediaIDs) > 0 {
 		if ok, err := s.Repo.OwnsMedia(ctx, p.AuthorID, p.MediaIDs); err != nil {
 			return Post{}, err
@@ -110,7 +122,78 @@ func (s *Service) Create(ctx context.Context, p NewPost) (Post, error) {
 	if sharedAuthor != "" && sharedAuthor != p.AuthorID {
 		s.Notify.Notify(ctx, sharedAuthor, p.AuthorID, "share", "post", *p.SharedPostID)
 	}
+	if p.Poll != nil {
+		go s.notifyPoll(context.WithoutCancel(ctx), p.AuthorID, p.TargetID, id) // the author needn't wait for it
+	}
 	return s.Repo.Get(ctx, p.AuthorID, id)
+}
+
+// notifyPoll tells the community's other members about a new poll. The poll is already saved, so a failure is logged.
+// shortcut: one insert and push per member, move to a batch insert and a push queue at a few thousand members.
+func (s *Service) notifyPoll(ctx context.Context, author, community, postID string) {
+	ids, err := s.Repo.CommunityMembers(ctx, community)
+	if err != nil {
+		slog.Error("poll members", "err", err)
+		return
+	}
+	for _, id := range ids {
+		if id != author {
+			s.Notify.Notify(ctx, id, author, "poll", "post", postID)
+		}
+	}
+}
+
+// RunPollNotices reminds members to vote before a poll ends and tells them the result after.
+func (s *Service) RunPollNotices(ctx context.Context) {
+	t := time.NewTicker(5 * time.Minute)
+	defer t.Stop()
+	for {
+		due, err := s.Repo.PollNotices(ctx)
+		if err != nil && !errors.Is(err, context.Canceled) {
+			slog.Error("poll notices failed", "err", err)
+		}
+		for _, r := range due {
+			s.Notify.Notify(ctx, r.UserID, r.AuthorID, r.Kind, "post", r.PostID)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// valid trims the options and checks there are 2-6 different ones, running for at most 30 days.
+func (p *NewPoll) valid() bool {
+	seen := map[string]bool{}
+	for i, o := range p.Options {
+		o = strings.TrimSpace(o)
+		if o == "" || utf8.RuneCountInString(o) > 100 || seen[strings.ToLower(o)] {
+			return false
+		}
+		seen[strings.ToLower(o)], p.Options[i] = true, o
+	}
+	return len(p.Options) >= 2 && len(p.Options) <= 6 && p.Days >= 1 && p.Days <= 30
+}
+
+// Vote casts or changes the user's vote while the poll runs.
+func (s *Service) Vote(ctx context.Context, user, id string, choice int) (Post, error) {
+	p, err := s.Get(ctx, user, id)
+	if err != nil {
+		return Post{}, err
+	}
+	if p.Poll == nil {
+		return Post{}, core.ErrNotFound
+	}
+	if choice < 0 || choice >= len(p.Poll.Options) {
+		return Post{}, core.Invalid("poll_choice_invalid")
+	}
+	if open, err := s.Repo.Vote(ctx, user, id, choice); err != nil {
+		return Post{}, err
+	} else if !open {
+		return Post{}, core.Conflict("poll_closed")
+	}
+	return s.Repo.Get(ctx, user, id)
 }
 
 // visible loads a post's meta and hides posts the viewer may not see.

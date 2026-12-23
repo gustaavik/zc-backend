@@ -52,6 +52,7 @@ type Member struct {
 	UserID, Email, Locale string
 	CustomerID            string // empty until the first checkout
 	Subscription          Subscription
+	JoinedCommunity       bool // this refresh added them to the supporters' community
 }
 
 type Checkout struct {
@@ -67,7 +68,8 @@ type Repository interface {
 	// SetCustomer links a new customer, unless the user already has one, and returns the linked one.
 	SetCustomer(ctx context.Context, userID, customer string) (string, error)
 	// Refresh stores what fetch returns for the user's customer, one refresh at a time so an old answer can't
-	// overwrite a newer one. started is true the first time a subscription is stored.
+	// overwrite a newer one. started is true the first time a subscription is stored. A new subscription adds the user
+	// to the supporters' community and an ended one removes them; in between they come and go as they like.
 	Refresh(ctx context.Context, userID string, fetch func(customer string) (Subscription, error)) (m Member, started bool, err error)
 }
 

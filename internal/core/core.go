@@ -31,6 +31,9 @@ var (
 func Invalid(code string) error  { return &Error{KindInvalid, code} }
 func Conflict(code string) error { return &Error{KindConflict, code} }
 
+// SupporterCommunity is the address of the private community for users with a paid membership.
+const SupporterCommunity = "ezencials"
+
 // UserRef is how a user appears inside other things: an author, a member, a sender.
 type UserRef struct {
 	ID, Handle, DisplayName string

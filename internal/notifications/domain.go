@@ -13,10 +13,12 @@ type Notification struct {
 	CreatedAt                        time.Time
 	Read                             bool
 	Actor                            *core.UserRef // nil for system notifications
+	Winner                           *string       // of the poll, for poll_result; nil if the poll is gone
 }
 
 type Repository interface {
-	// Insert stores the notification and returns the actor's name and profile path for the push text.
+	// Insert stores the notification and returns the name for the push text (the actor's, or the winning answer for
+	// poll_result) and the actor's profile path.
 	// core.ErrNotFound means it was left out: the same person's reactions to one post count once a day.
 	Insert(ctx context.Context, userID, actorID, kind, subjectType, subjectID string) (actorName, actorURL string, err error)
 	List(ctx context.Context, userID string, p core.Page) ([]Notification, error)

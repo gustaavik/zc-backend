@@ -19,9 +19,10 @@ var documents = map[string]string{
 	"profile.json": `select row_to_json(x) from (select id, email, handle, display_name, bio, location, locale, created_at, verified_at, email_verified_at, invite_id,
 		posts_visibility, friends_visibility, location_visibility, requests_from, stripe_account_id, stripe_payouts_enabled, supporter_until, show_supporter
 		from users where id = $1) x`,
-	"posts.json":         `select coalesce(json_agg(x order by x.created_at), '[]') from (select id, target_type, target_id, body, shared_post_id, music_title, music_artist, created_at, edited_at from posts where author_id = $1 and deleted_at is null) x`,
+	"posts.json":         `select coalesce(json_agg(x order by x.created_at), '[]') from (select id, target_type, target_id, body, shared_post_id, music_title, music_artist, created_at, edited_at, (select l.options from polls l where l.post_id = posts.id) as poll_options from posts where author_id = $1 and deleted_at is null) x`,
 	"comments.json":      `select coalesce(json_agg(x order by x.created_at), '[]') from (select id, post_id, parent_id, body, created_at from comments where author_id = $1) x`,
 	"reactions.json":     `select coalesce(json_agg(x), '[]') from (select subject_type, subject_id, kind, created_at from reactions where user_id = $1) x`,
+	"poll_votes.json":    `select coalesce(json_agg(x order by x.created_at), '[]') from (select v.post_id, l.options[v.choice + 1] as choice, v.created_at from poll_votes v join polls l on l.post_id = v.post_id where v.user_id = $1) x`,
 	"friends.json":       `select coalesce(json_agg(x), '[]') from (select u.handle, u.display_name, f.status, f.created_at from friendships f join users u on u.id = case when f.requester_id = $1 then f.addressee_id else f.requester_id end where $1 in (f.requester_id, f.addressee_id)) x`,
 	"communities.json":   `select coalesce(json_agg(x), '[]') from (select c.slug, c.name, m.role, m.status, m.created_at from community_members m join communities c on c.id = m.community_id where m.user_id = $1) x`,
 	"events.json":        `select coalesce(json_agg(x), '[]') from (select e.id, e.title, e.starts_at, e.visibility, r.status, e.host_id = $1 as host from event_rsvps r join events e on e.id = r.event_id where r.user_id = $1) x`,

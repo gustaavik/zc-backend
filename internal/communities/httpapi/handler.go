@@ -119,18 +119,21 @@ func (h *Handler) kick(w http.ResponseWriter, r *http.Request) error {
 }
 
 type Community struct {
-	ID          string    `json:"id"`
-	Slug        string    `json:"slug"`
-	Name        string    `json:"name"`
-	Description string    `json:"description"`
-	Visibility  string    `json:"visibility"`
-	AvatarID    *string   `json:"avatar_id"`
-	CoverID     *string   `json:"cover_id"`
-	CreatedAt   time.Time `json:"created_at"`
-	MemberCount int       `json:"member_count"`
-	MyRole      *string   `json:"my_role"`
+	ID             string    `json:"id"`
+	Slug           string    `json:"slug"`
+	Name           string    `json:"name"`
+	Description    string    `json:"description"`
+	Visibility     string    `json:"visibility"`
+	AvatarID       *string   `json:"avatar_id"`
+	CoverID        *string   `json:"cover_id"`
+	CreatedAt      time.Time `json:"created_at"`
+	MemberCount    int       `json:"member_count"`
+	MyRole         *string   `json:"my_role"`
+	SupportersOnly bool      `json:"supporters_only"`
+	CanJoin        bool      `json:"can_join"`
 }
 
 func CommunityOf(c communities.Community) Community {
-	return Community{c.ID, c.Slug, c.Name, c.Description, c.Visibility, c.AvatarID, c.CoverID, c.CreatedAt, c.MemberCount, c.MyRole}
+	return Community{c.ID, c.Slug, c.Name, c.Description, c.Visibility, c.AvatarID, c.CoverID, c.CreatedAt, c.MemberCount, c.MyRole,
+		c.SupportersOnly(), c.CanJoin()}
 }
