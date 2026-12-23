@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"zencial/internal/core"
 )
@@ -64,6 +65,16 @@ func (s *Service) Create(ctx context.Context, p NewPost) (Post, error) {
 	if !ok {
 		return Post{}, core.ErrForbidden
 	}
+	if p.Poll != nil {
+		if ok, err := s.Repo.CanPoll(ctx, p.AuthorID, p.TargetType, p.TargetID); err != nil {
+			return Post{}, err
+		} else if !ok {
+			return Post{}, core.ErrForbidden
+		}
+		if p.Body == "" || !p.Poll.valid() {
+			return Post{}, core.Invalid("poll_invalid")
+		}
+	}
 	if len(p.MediaIDs) > 0 {
 		if ok, err := s.Repo.OwnsMedia(ctx, p.AuthorID, p.MediaIDs); err != nil {
 			return Post{}, err
@@ -111,6 +122,39 @@ func (s *Service) Create(ctx context.Context, p NewPost) (Post, error) {
 		s.Notify.Notify(ctx, sharedAuthor, p.AuthorID, "share", "post", *p.SharedPostID)
 	}
 	return s.Repo.Get(ctx, p.AuthorID, id)
+}
+
+// valid trims the options and checks there are 2-6 different ones, running for at most 30 days.
+func (p *NewPoll) valid() bool {
+	seen := map[string]bool{}
+	for i, o := range p.Options {
+		o = strings.TrimSpace(o)
+		if o == "" || utf8.RuneCountInString(o) > 100 || seen[strings.ToLower(o)] {
+			return false
+		}
+		seen[strings.ToLower(o)], p.Options[i] = true, o
+	}
+	return len(p.Options) >= 2 && len(p.Options) <= 6 && p.Days >= 1 && p.Days <= 30
+}
+
+// Vote casts or changes the user's vote while the poll runs.
+func (s *Service) Vote(ctx context.Context, user, id string, choice int) (Post, error) {
+	p, err := s.Get(ctx, user, id)
+	if err != nil {
+		return Post{}, err
+	}
+	if p.Poll == nil {
+		return Post{}, core.ErrNotFound
+	}
+	if choice < 0 || choice >= len(p.Poll.Options) {
+		return Post{}, core.Invalid("poll_choice_invalid")
+	}
+	if open, err := s.Repo.Vote(ctx, user, id, choice); err != nil {
+		return Post{}, err
+	} else if !open {
+		return Post{}, core.Conflict("poll_closed")
+	}
+	return s.Repo.Get(ctx, user, id)
 }
 
 // visible loads a post's meta and hides posts the viewer may not see.

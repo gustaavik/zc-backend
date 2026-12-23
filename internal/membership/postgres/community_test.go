@@ -36,6 +36,12 @@ func TestSupporterCommunity(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Another package's test uses the same address, and packages run at the same time.
+	lock, err := pool.Acquire(ctx)
+	must(err)
+	_, err = lock.Exec(ctx, `select pg_advisory_lock(hashtext($1))`, core.SupporterCommunity)
+	must(err)
+	t.Cleanup(func() { lock.Conn().Close(ctx); lock.Release() })
 	slug := core.SupporterCommunity
 	var taken bool
 	must(pool.QueryRow(ctx, `select exists (select 1 from communities where slug = $1)`, slug).Scan(&taken))

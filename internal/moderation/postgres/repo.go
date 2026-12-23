@@ -57,7 +57,7 @@ var removeMedia = map[string]string{
 }
 
 var remove = map[string]string{
-	"post":      `update posts set deleted_at = now() where id = $1`,
+	"post":      `with l as (delete from polls where post_id = $1) update posts set deleted_at = now() where id = $1`,
 	"comment":   `delete from comments where id = $1`,
 	"listing":   `delete from listings where id = $1 and not exists (select 1 from order_state o where o.listing_id = listings.id and o.status in ('pending', 'paid', 'shipped'))`,
 	"event":     `delete from events where id = $1`,

@@ -27,6 +27,24 @@ type Post struct {
 	Listing              *ListingRef // set for the post announcing a listing in a group
 	Music                *core.Track
 	MusicStart           int // seconds into the preview where the post's clip starts
+	Poll                 *Poll
+}
+
+// Poll is a single-choice vote on the question in the post's body.
+type Poll struct {
+	Options  []string
+	Votes    []int // per option
+	MyChoice *int  // index into Options
+	EndsAt   time.Time
+	Closed   bool
+}
+
+// ShowsResults hides how others voted until the viewer has, so the count doesn't sway them.
+func (p Poll) ShowsResults() bool { return p.Closed || p.MyChoice != nil }
+
+type NewPoll struct {
+	Options []string
+	Days    int // how long it runs
 }
 
 type CommunityRef struct{ Slug, Name string }
@@ -63,6 +81,7 @@ type NewPost struct {
 	MusicID                              *string
 	Music                                *core.Track // looked up from MusicID by the use case
 	MusicStart                           int
+	Poll                                 *NewPoll
 }
 
 // Tracks looks up songs in the music catalogue; core.ErrNotFound for unknown ids.
@@ -97,6 +116,10 @@ type Repository interface {
 	Meta(ctx context.Context, viewer, id string) (Meta, error)
 	CanPostTo(ctx context.Context, author, ttype, tid string) (bool, error)
 	CanModerate(ctx context.Context, user, ttype, tid string) (bool, error)
+	// CanPoll is true for those who run the supporters' community, posting in it.
+	CanPoll(ctx context.Context, user, ttype, tid string) (bool, error)
+	// Vote sets or changes user's choice; false when the poll has ended.
+	Vote(ctx context.Context, user, postID string, choice int) (open bool, err error)
 	OwnsMedia(ctx context.Context, user string, ids []string) (bool, error)
 	Create(ctx context.Context, p NewPost) (string, error)
 	UpdateBody(ctx context.Context, id, body string) error

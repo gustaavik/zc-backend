@@ -28,6 +28,7 @@ func (h *Handler) Routes(r chi.Router) {
 	r.With(writes).Post("/posts/{id}/comments", httpx.Handler(h.addComment).ServeHTTP)
 	r.Delete("/comments/{id}", httpx.Handler(h.deleteComment).ServeHTTP)
 	r.With(httpx.Limit(rate.Every(time.Second), 60, httpx.Me)).Put("/reactions/{type}/{id}", httpx.Handler(h.react).ServeHTTP)
+	r.With(httpx.Limit(rate.Every(time.Second), 60, httpx.Me)).Put("/posts/{id}/vote", httpx.Handler(h.vote).ServeHTTP)
 	r.Delete("/reactions/{type}/{id}", httpx.Handler(h.unreact).ServeHTTP)
 }
 
@@ -51,19 +52,20 @@ func (h *Handler) byTarget(w http.ResponseWriter, r *http.Request) error {
 
 func (h *Handler) create(w http.ResponseWriter, r *http.Request) error {
 	var in struct {
-		TargetType   string   `json:"target_type"`
-		TargetID     string   `json:"target_id"`
-		Body         string   `json:"body"`
-		MediaIDs     []string `json:"media_ids"`
-		SharedPostID *string  `json:"shared_post_id"`
-		MusicID      *string  `json:"music_id"`
-		MusicStart   int      `json:"music_start"`
+		TargetType   string         `json:"target_type"`
+		TargetID     string         `json:"target_id"`
+		Body         string         `json:"body"`
+		MediaIDs     []string       `json:"media_ids"`
+		SharedPostID *string        `json:"shared_post_id"`
+		MusicID      *string        `json:"music_id"`
+		MusicStart   int            `json:"music_start"`
+		Poll         *posts.NewPoll `json:"poll"`
 	}
 	if err := httpx.Decode(w, r, &in); err != nil {
 		return err
 	}
 	p, err := h.Svc.Create(r.Context(), posts.NewPost{AuthorID: httpx.Me(r), TargetType: in.TargetType, TargetID: in.TargetID,
-		Body: in.Body, MediaIDs: in.MediaIDs, SharedPostID: in.SharedPostID, MusicID: in.MusicID, MusicStart: in.MusicStart})
+		Body: in.Body, MediaIDs: in.MediaIDs, SharedPostID: in.SharedPostID, MusicID: in.MusicID, MusicStart: in.MusicStart, Poll: in.Poll})
 	if err != nil {
 		return err
 	}
@@ -95,6 +97,18 @@ func (h *Handler) delete(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	return httpx.NoContent(w)
+}
+
+func (h *Handler) vote(w http.ResponseWriter, r *http.Request) error {
+	in := struct{ Choice int }{-1} // leaving it out must not vote for the first option
+	if err := httpx.Decode(w, r, &in); err != nil {
+		return err
+	}
+	p, err := h.Svc.Vote(r.Context(), httpx.Me(r), chi.URLParam(r, "id"), in.Choice)
+	if err != nil {
+		return err
+	}
+	return httpx.OK(w, PostOf(p))
 }
 
 func (h *Handler) comments(w http.ResponseWriter, r *http.Request) error {
@@ -168,6 +182,16 @@ type Post struct {
 	Shared       *shared        `json:"shared"`
 	Listing      *listing       `json:"listing"`
 	Music        *music         `json:"music"`
+	Poll         *poll          `json:"poll"`
+}
+
+type poll struct {
+	Options  []string  `json:"options"`
+	Votes    []int     `json:"votes"` // per option; null until the viewer has voted or it has ended
+	Total    int       `json:"total"`
+	MyChoice *int      `json:"my_choice"`
+	EndsAt   time.Time `json:"ends_at"`
+	Closed   bool      `json:"closed"`
 }
 
 type music struct {
@@ -212,6 +236,15 @@ func PostOf(p posts.Post) Post {
 	}
 	if t := p.Music; t != nil {
 		j.Music = &music{t.ID, t.Title, t.Artist, t.Cover, p.MusicStart}
+	}
+	if l := p.Poll; l != nil {
+		j.Poll = &poll{Options: l.Options, MyChoice: l.MyChoice, EndsAt: l.EndsAt, Closed: l.Closed}
+		for _, n := range l.Votes {
+			j.Poll.Total += n
+		}
+		if l.ShowsResults() {
+			j.Poll.Votes = l.Votes
+		}
 	}
 	if s := p.Shared; s != nil {
 		j.Shared = &shared{s.ID, s.Body, s.CreatedAt, httpx.UserOf(s.Author), httpx.MediaList(s.Media)}

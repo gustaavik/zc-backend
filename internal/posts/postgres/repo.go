@@ -103,7 +103,7 @@ func scanPost(r pg.Row) (posts.Post, error) {
 	return p, nil
 }
 
-// list runs a selectPost query and fills in media and reaction counts.
+// list runs a selectPost query and fills in media, reaction counts and polls. args[0] is always the viewer.
 func (r Repo) list(ctx context.Context, sql string, args ...any) ([]posts.Post, error) {
 	ps, err := pg.List(ctx, r.DB, scanPost, sql, args...)
 	if err != nil || len(ps) == 0 {
@@ -125,13 +125,46 @@ func (r Repo) list(ctx context.Context, sql string, args ...any) ([]posts.Post, 
 	if err != nil {
 		return nil, err
 	}
+	polls, err := r.polls(ctx, args[0], ids)
+	if err != nil {
+		return nil, err
+	}
 	for i := range ps {
-		ps[i].Media, ps[i].Reactions = media[ps[i].ID], n[ps[i].ID]
+		ps[i].Media, ps[i].Reactions, ps[i].Poll = media[ps[i].ID], n[ps[i].ID], polls[ps[i].ID]
 		if ps[i].Shared != nil {
 			ps[i].Shared.Media = media[ps[i].Shared.ID]
 		}
 	}
 	return ps, nil
+}
+
+func (r Repo) polls(ctx context.Context, viewer any, postIDs []string) (map[string]*posts.Poll, error) {
+	out := map[string]*posts.Poll{}
+	_, err := pg.List(ctx, r.DB, func(row pg.Row) (id string, err error) {
+		var p posts.Poll
+		err = row.Scan(&id, &p.Options, &p.EndsAt, &p.Closed, &p.MyChoice, &p.Votes)
+		out[id] = &p
+		return
+	}, `select l.post_id, l.options, l.ends_at, l.ends_at <= now(),
+		(select v.choice from poll_votes v where v.post_id = l.post_id and v.user_id = $1),
+		array(select count(v.user_id) from generate_subscripts(l.options, 1) i
+			left join poll_votes v on v.post_id = l.post_id and v.choice = i - 1 group by i order by i)
+		from polls l where l.post_id = any($2::uuid[])`, viewer, postIDs)
+	return out, err
+}
+
+func (r Repo) CanPoll(ctx context.Context, user, ttype, tid string) (ok bool, err error) {
+	err = r.DB.QueryRow(ctx, `select $2 = 'community' and exists (select 1 from community_members m
+		join communities c on c.id = m.community_id where c.id = $3 and c.slug = $4 and m.user_id = $1
+		and m.status = 'active' and m.role in ('owner', 'moderator'))`, user, ttype, tid, core.SupporterCommunity).Scan(&ok)
+	return
+}
+
+func (r Repo) Vote(ctx context.Context, user, postID string, choice int) (bool, error) {
+	n, err := r.DB.Exec(ctx, `insert into poll_votes (post_id, user_id, choice)
+		select post_id, $2, $3 from polls where post_id = $1 and ends_at > now()
+		on conflict (post_id, user_id) do update set choice = excluded.choice, created_at = now()`, postID, user, choice)
+	return n > 0, err
 }
 
 // counts tallies reactions per kind for each subject.
@@ -250,6 +283,11 @@ func (r Repo) Create(ctx context.Context, np posts.NewPost) (id string, err erro
 		}
 		_, err := tx.Exec(ctx, `insert into post_media (post_id, media_id, position)
 			select $1, m, o from unnest($2::uuid[]) with ordinality as t(m, o)`, id, np.MediaIDs)
+		if err != nil || np.Poll == nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `insert into polls (post_id, options, ends_at) values ($1, $2, now() + make_interval(days => $3))`,
+			id, np.Poll.Options, np.Poll.Days)
 		return err
 	})
 	return
@@ -260,9 +298,10 @@ func (r Repo) UpdateBody(ctx context.Context, id, body string) error {
 	return err
 }
 
-// Delete also lets go of the post's media, so the hourly orphan cleanup removes the files.
+// Delete also lets go of the post's media, so the hourly orphan cleanup removes the files, and of its poll and votes.
 func (r Repo) Delete(ctx context.Context, id string) error {
-	_, err := r.DB.Exec(ctx, `with m as (delete from post_media where post_id = $1) update posts set deleted_at = now() where id = $1`, id)
+	_, err := r.DB.Exec(ctx, `with m as (delete from post_media where post_id = $1), l as (delete from polls where post_id = $1)
+		update posts set deleted_at = now() where id = $1`, id)
 	return err
 }
 

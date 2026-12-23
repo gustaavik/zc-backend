@@ -1,0 +1,131 @@
+package postgres_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"reflect"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"zencial/internal/core"
+	"zencial/internal/platform/pg"
+	"zencial/internal/posts"
+	"zencial/internal/posts/postgres"
+)
+
+// Only those who run the supporters' community make polls; members get one vote each, which they can change until it ends.
+// TEST_DATABASE_URL=postgres://zencial:zencial@localhost:5432/zencial go test ./...
+func TestPolls(t *testing.T) {
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Another package's test uses the same address, and packages run at the same time.
+	lock, err := pool.Acquire(ctx)
+	must(err)
+	_, err = lock.Exec(ctx, `select pg_advisory_lock(hashtext($1))`, core.SupporterCommunity)
+	must(err)
+	t.Cleanup(func() { lock.Conn().Close(ctx); lock.Release() })
+	sfx := fmt.Sprint(time.Now().UnixNano() % 1e9)
+	user := func(name string) (id string) {
+		must(pool.QueryRow(ctx, `insert into users (email, handle, display_name) values ($1, $2, 'P') returning id`, name+sfx+"@t.dk", name+"_"+sfx).Scan(&id))
+		t.Cleanup(func() { pool.Exec(ctx, `delete from users where id = $1`, id) })
+		return
+	}
+	owner, fan, other := user("own"), user("fan"), user("oth")
+	community := func(slug string) (id string) {
+		must(pool.QueryRow(ctx, `insert into communities (slug, name, visibility, owner_id) values ($1, 'P', 'private', $2)
+			on conflict do nothing returning id`, slug, owner).Scan(&id))
+		_, err := pool.Exec(ctx, `insert into community_members (community_id, user_id, role) values ($1, $2, 'owner'), ($1, $3, 'member')`, id, owner, fan)
+		must(err)
+		return
+	}
+	var taken bool
+	must(pool.QueryRow(ctx, `select exists (select 1 from communities where slug = $1)`, core.SupporterCommunity).Scan(&taken))
+	if taken {
+		t.Skip("this database already has the supporters' community")
+	}
+	club, plain := community(core.SupporterCommunity), community("plain-"+sfx)
+
+	svc := &posts.Service{Repo: postgres.Repo{DB: pg.New(pool)}}
+	create := func(by, target string, options ...string) (posts.Post, error) {
+		return svc.Create(ctx, posts.NewPost{AuthorID: by, TargetType: "community", TargetID: target, Body: "Hvad nu?",
+			Poll: &posts.NewPoll{Options: options, Days: 7}})
+	}
+	for what, c := range map[string][2]string{"a member": {fan, club}, "another community": {owner, plain}} {
+		if _, err := create(c[0], c[1], "A", "B"); !errors.Is(err, core.ErrForbidden) {
+			t.Errorf("poll by/in %s: %v", what, err)
+		}
+	}
+	p, err := create(owner, club, "Mørkt tema", " Grupper ", "Kalender")
+	must(err)
+	if p.Poll == nil || !reflect.DeepEqual(p.Poll.Options, []string{"Mørkt tema", "Grupper", "Kalender"}) || p.Poll.ShowsResults() {
+		t.Fatalf("poll %+v", p.Poll)
+	}
+
+	votes := func(p posts.Post, choice int, want ...int) {
+		t.Helper()
+		if !reflect.DeepEqual(p.Poll.Votes, want) || p.Poll.MyChoice == nil || *p.Poll.MyChoice != choice {
+			t.Errorf("poll %+v, want votes %v and choice %d", p.Poll, want, choice)
+		}
+	}
+	p, err = svc.Vote(ctx, fan, p.ID, 2)
+	must(err)
+	votes(p, 2, 0, 0, 1)
+	p, err = svc.Vote(ctx, owner, p.ID, 0)
+	must(err)
+	votes(p, 0, 1, 0, 1)
+	p, err = svc.Vote(ctx, fan, p.ID, 0) // changed, not added
+	must(err)
+	votes(p, 0, 2, 0, 0)
+
+	if _, err := svc.Vote(ctx, other, p.ID, 0); !errors.Is(err, core.ErrNotFound) {
+		t.Errorf("vote by a non-member: %v", err)
+	}
+	code := func(err error) string {
+		var e *core.Error
+		errors.As(err, &e)
+		if e == nil {
+			return fmt.Sprint(err)
+		}
+		return e.Code
+	}
+	for _, choice := range []int{-1, 3} {
+		if _, err := svc.Vote(ctx, fan, p.ID, choice); code(err) != "poll_choice_invalid" {
+			t.Errorf("choice %d: %v", choice, err)
+		}
+	}
+	_, err = pool.Exec(ctx, `update polls set ends_at = now() where post_id = $1`, p.ID)
+	must(err)
+	if _, err := svc.Vote(ctx, fan, p.ID, 1); code(err) != "poll_closed" {
+		t.Errorf("vote after the end: %v", err)
+	}
+	p, err = svc.Get(ctx, fan, p.ID)
+	must(err)
+	votes(p, 0, 2, 0, 0)
+	if !p.Poll.Closed {
+		t.Error("still open")
+	}
+	must(svc.Delete(ctx, owner, p.ID))
+	var left int
+	must(pool.QueryRow(ctx, `select count(*) from poll_votes where post_id = $1`, p.ID).Scan(&left))
+	if left != 0 {
+		t.Errorf("%d votes left after deleting the poll", left)
+	}
+}
