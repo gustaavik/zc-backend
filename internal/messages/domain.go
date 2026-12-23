@@ -76,6 +76,8 @@ type Repository interface {
 	Send(ctx context.Context, convID, sender string, m Outgoing) (string, error)
 	// Message finds a message without any reader's key or its reactions.
 	Message(ctx context.Context, id string) (Message, error)
+	// AnyBlocked is true when there is a block, either way, between user and any of others.
+	AnyBlocked(ctx context.Context, user string, others []string) (bool, error)
 	MemberIDs(ctx context.Context, convID string) ([]string, error)
 	DisplayName(ctx context.Context, user string) (string, error)
 	MarkRead(ctx context.Context, convID, user string) error

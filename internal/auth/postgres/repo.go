@@ -41,7 +41,7 @@ func (r Repo) CreateSession(ctx context.Context, h []byte, userID string, exp ti
 	// shortcut: no index on expires_at; add one if sessions grow past ~100k rows.
 	n, err := r.DB.Exec(ctx, `with old as (delete from sessions where expires_at < now())
 		insert into sessions (token_hash, user_id, expires_at)
-		select $1, id, $3 from users where id = $2 and access_revoked_at is null`, h, userID, exp)
+		select $1, id, $3 from users where id = $2 and not `+pg.Revoked("users"), h, userID, exp)
 	if err == nil && n == 0 {
 		return core.Invalid("access_revoked")
 	}
@@ -50,7 +50,7 @@ func (r Repo) CreateSession(ctx context.Context, h []byte, userID string, exp ti
 
 func (r Repo) SessionUser(ctx context.Context, h []byte) (id string, err error) {
 	err = r.DB.QueryRow(ctx, `select s.user_id from sessions s join users u on u.id = s.user_id
-		where s.token_hash = $1 and s.expires_at > now() and u.access_revoked_at is null`, h).Scan(&id)
+		where s.token_hash = $1 and s.expires_at > now() and not `+pg.Revoked("u"), h).Scan(&id)
 	return
 }
 

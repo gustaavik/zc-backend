@@ -28,7 +28,7 @@ func (r Repo) ForUser(ctx context.Context, user string) ([]push.Subscription, er
 	return pg.List(ctx, r.DB, func(row pg.Row) (s push.Subscription, err error) {
 		return s, row.Scan(&s.Endpoint, &s.P256dh, &s.Auth)
 	}, `select endpoint, p256dh, auth from push_subscriptions
-		where user_id = (select id from users where id = $1 and access_revoked_at is null)`, user)
+		where user_id = (select id from users where id = $1 and not `+pg.Revoked("users")+`)`, user)
 }
 
 func (r Repo) Forget(ctx context.Context, endpoint string) error {

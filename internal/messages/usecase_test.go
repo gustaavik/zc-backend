@@ -17,8 +17,9 @@ type fake struct {
 }
 
 // "x" is a stranger to every conversation.
-func (f *fake) IsMember(_ context.Context, _, u string) (bool, error) { return u != "x", nil }
-func (f *fake) MemberIDs(context.Context, string) ([]string, error)   { return []string{"a", "b"}, nil }
+func (*fake) AnyBlocked(context.Context, string, []string) (bool, error) { return false, nil }
+func (f *fake) IsMember(_ context.Context, _, u string) (bool, error)    { return u != "x", nil }
+func (f *fake) MemberIDs(context.Context, string) ([]string, error)      { return []string{"a", "b"}, nil }
 func (f *fake) Send(_ context.Context, _, _ string, o Outgoing) (string, error) {
 	f.sent = o
 	return "m", nil

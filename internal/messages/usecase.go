@@ -45,6 +45,9 @@ func (s *Service) Open(ctx context.Context, me string, others []string) (Convers
 	if len(ids) < 2 || len(ids) > maxMembers {
 		return Conversation{}, core.Invalid("members_invalid")
 	}
+	if err := s.unblocked(ctx, me, ids); err != nil {
+		return Conversation{}, err
+	}
 	id, err := s.Repo.Open(ctx, ids)
 	if err != nil {
 		return Conversation{}, err
@@ -63,6 +66,28 @@ func (s *Service) member(ctx context.Context, convID, user string) error {
 	return nil
 }
 
+// unblocked fails when there is a block between user and any of members.
+func (s *Service) unblocked(ctx context.Context, user string, members []string) error {
+	blocked, err := s.Repo.AnyBlocked(ctx, user, members)
+	if err == nil && blocked {
+		return core.Invalid("blocked")
+	}
+	return err
+}
+
+// writable returns the conversation's members if user may write in it. A block closes a conversation between two;
+// in a group it would silence people for everyone else.
+func (s *Service) writable(ctx context.Context, convID, user string) ([]string, error) {
+	if err := s.member(ctx, convID, user); err != nil {
+		return nil, err
+	}
+	members, err := s.Repo.MemberIDs(ctx, convID)
+	if err == nil && len(members) == 2 {
+		err = s.unblocked(ctx, user, members)
+	}
+	return members, err
+}
+
 func (s *Service) Messages(ctx context.Context, user, convID string, p core.Page) ([]Message, error) {
 	if err := s.member(ctx, convID, user); err != nil {
 		return nil, err
@@ -73,10 +98,7 @@ func (s *Service) Messages(ctx context.Context, user, convID string, p core.Page
 // Send stores the message and delivers it live to every member's tabs, and by push to the others.
 // The returned message carries the sender's own key.
 func (s *Service) Send(ctx context.Context, sender, convID string, out Outgoing) (Message, error) {
-	if err := s.member(ctx, convID, sender); err != nil {
-		return Message{}, err
-	}
-	members, err := s.Repo.MemberIDs(ctx, convID)
+	members, err := s.writable(ctx, convID, sender)
 	if err != nil {
 		return Message{}, err
 	}
@@ -130,7 +152,7 @@ func (s *Service) React(ctx context.Context, user, messageID string, r Reaction)
 	if err != nil {
 		return err
 	}
-	if err := s.member(ctx, m.ConversationID, user); err != nil {
+	if _, err := s.writable(ctx, m.ConversationID, user); err != nil {
 		return err
 	}
 	if m.Ciphertext != nil {

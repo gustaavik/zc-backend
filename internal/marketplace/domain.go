@@ -46,7 +46,7 @@ type ListingFields struct {
 // ListingQuery filters listings. Sold items only show when filtering by Seller.
 type ListingQuery struct {
 	Q, Category, Seller string
-	Community, Viewer   string // a Community's listings show to Viewer if the group is public or they're a member
+	Community, Viewer   string // a Community's listings show to Viewer if the group is public or they're a member; blocks apply
 	Min, Max            int64  // minor units; Max 0 means no limit
 	core.Page
 }
@@ -130,7 +130,7 @@ type Purchase struct {
 
 type ListingRepository interface {
 	List(ctx context.Context, q ListingQuery) ([]Listing, error)
-	Search(ctx context.Context, q string, limit int) ([]Listing, error)
+	Search(ctx context.Context, viewer, q string, limit int) ([]Listing, error)
 	Get(ctx context.Context, id string) (Listing, error)
 	OwnsImages(ctx context.Context, user string, ids []string) (bool, error)
 	Create(ctx context.Context, seller string, f ListingFields) (string, error)
