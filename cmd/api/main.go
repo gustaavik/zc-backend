@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -51,6 +52,7 @@ import (
 	"zencial/internal/marketplace"
 	markethttp "zencial/internal/marketplace/httpapi"
 	marketpg "zencial/internal/marketplace/postgres"
+	"zencial/internal/marketplace/shipmondo"
 	"zencial/internal/marketplace/stripe"
 	"zencial/internal/media"
 	"zencial/internal/media/ffmpeg"
@@ -183,6 +185,19 @@ func run() error {
 		paymentSvc = &marketplace.PaymentService{Orders: marketpg.Orders{DB: db}, Listings: listingRepo, Notify: notify,
 			Gateway: stripe.Gateway{Client: stripeapi.NewClient(key), WebhookSecret: os.Getenv("STRIPE_WEBHOOK_SECRET")},
 			BaseURL: baseURL, FeePercent: fee}
+		if user := os.Getenv("SHIPMONDO_USER"); user != "" {
+			carrier := shipmondo.Client{URL: env("SHIPMONDO_URL", "https://app.shipmondo.com/api/public/v3"), User: user,
+				Key: os.Getenv("SHIPMONDO_KEY"), WebhookKey: os.Getenv("SHIPMONDO_WEBHOOK_KEY")}
+			if carrier.Key == "" || carrier.WebhookKey == "" {
+				return errors.New("SHIPMONDO_USER is set, so SHIPMONDO_KEY and SHIPMONDO_WEBHOOK_KEY must be too")
+			}
+			if paymentSvc.Rates, err = marketplace.ParseRates(os.Getenv("SHIPPING_RATES")); err != nil {
+				return err
+			}
+			paymentSvc.Carrier = carrier
+		} else {
+			slog.Warn("SHIPMONDO_USER is not set: nothing can be ordered on the marketplace")
+		}
 		go paymentSvc.RunDeadlines(ctx)
 	}
 	market := &markethttp.Handler{Listings: listingSvc, Payments: paymentSvc}
@@ -206,6 +221,9 @@ func run() error {
 		r.Handle("/ws", hub)
 		if paymentSvc != nil {
 			r.Post("/payments/webhook", market.Webhook)
+			if paymentSvc.Carrier != nil {
+				r.Post("/shipping/webhook", market.TrackingWebhook)
+			}
 		}
 		r.Group(func(r chi.Router) {
 			r.Use(httpx.Require)

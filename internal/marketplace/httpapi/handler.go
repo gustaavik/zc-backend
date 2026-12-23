@@ -5,12 +5,14 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 
+	"zencial/internal/core"
 	"zencial/internal/marketplace"
 	"zencial/internal/platform/httpx"
 )
@@ -26,14 +28,20 @@ func (h *Handler) Routes(r chi.Router) {
 	r.Get("/listings/{id}", httpx.Handler(h.get).ServeHTTP)
 	r.Patch("/listings/{id}", httpx.Handler(h.update).ServeHTTP)
 	r.Delete("/listings/{id}", httpx.Handler(h.delete).ServeHTTP)
+	r.Get("/me/address", httpx.Handler(h.address).ServeHTTP)
+	r.Put("/me/address", httpx.Handler(h.saveAddress).ServeHTTP)
+	r.Delete("/me/address", httpx.Handler(h.deleteAddress).ServeHTTP)
 	if h.Payments == nil {
 		return
 	}
 	r.Get("/payments/status", httpx.Handler(h.status).ServeHTTP)
 	r.Post("/payments/onboard", httpx.Handler(h.onboard).ServeHTTP)
+	r.Get("/listings/{id}/shipping", httpx.Handler(h.shipping).ServeHTTP)
 	r.Post("/listings/{id}/buy", httpx.Handler(h.buy).ServeHTTP)
 	r.Get("/orders", httpx.Handler(h.orders).ServeHTTP)
 	r.Get("/orders/{id}", httpx.Handler(h.order).ServeHTTP)
+	r.Post("/orders/{id}/label", httpx.Handler(h.transition(h.Payments.BookLabel)).ServeHTTP)
+	r.Get("/orders/{id}/label", httpx.Handler(h.label).ServeHTTP)
 	r.Post("/orders/{id}/ship", httpx.Handler(h.transition(h.Payments.Ship)).ServeHTTP)
 	r.Post("/orders/{id}/confirm", httpx.Handler(h.transition(h.Payments.Confirm)).ServeHTTP)
 	r.Post("/orders/{id}/cancel", httpx.Handler(h.transition(h.Payments.Cancel)).ServeHTTP)
@@ -68,6 +76,7 @@ type input struct {
 	Condition    *string  `json:"condition"`
 	Location     *string  `json:"location"`
 	Status       *string  `json:"status"`
+	ParcelSize   *string  `json:"parcel_size"`
 	MediaIDs     []string `json:"media_ids"`
 	CommunityIDs []string `json:"community_ids"`
 }
@@ -118,8 +127,85 @@ func (h *Handler) onboard(w http.ResponseWriter, r *http.Request) error {
 	return httpx.OK(w, map[string]string{"url": url})
 }
 
+type address struct {
+	Name       string `json:"name"`
+	Line1      string `json:"line1"`
+	Line2      string `json:"line2"`
+	PostalCode string `json:"postal_code"`
+	City       string `json:"city"`
+	Country    string `json:"country"`
+	Phone      string `json:"phone"`
+}
+
+// address is null until the user saves one.
+func (h *Handler) address(w http.ResponseWriter, r *http.Request) error {
+	a, err := h.Listings.Address(r.Context(), httpx.Me(r))
+	if errors.Is(err, core.ErrNotFound) {
+		return httpx.OK(w, nil)
+	}
+	if err != nil {
+		return err
+	}
+	return httpx.OK(w, address(a))
+}
+
+func (h *Handler) saveAddress(w http.ResponseWriter, r *http.Request) error {
+	var in address
+	if err := httpx.Decode(w, r, &in); err != nil {
+		return err
+	}
+	a, err := h.Listings.SaveAddress(r.Context(), httpx.Me(r), marketplace.Address(in))
+	if err != nil {
+		return err
+	}
+	return httpx.OK(w, address(a))
+}
+
+func (h *Handler) deleteAddress(w http.ResponseWriter, r *http.Request) error {
+	if err := h.Listings.DeleteAddress(r.Context(), httpx.Me(r)); err != nil {
+		return err
+	}
+	return httpx.NoContent(w)
+}
+
+type shippingOption struct {
+	Carrier    string `json:"carrier"`
+	PriceMinor int64  `json:"price_minor"`
+}
+
+// shipping lists what sending the listing to ?country costs.
+func (h *Handler) shipping(w http.ResponseWriter, r *http.Request) error {
+	os, err := h.Payments.ShippingOptions(r.Context(), chi.URLParam(r, "id"), r.URL.Query().Get("country"))
+	if err != nil {
+		return err
+	}
+	return httpx.OK(w, httpx.Map(os, func(o marketplace.ShippingOption) shippingOption { return shippingOption{o.Carrier, o.PriceMinor} }))
+}
+
+func (h *Handler) label(w http.ResponseWriter, r *http.Request) error {
+	id := chi.URLParam(r, "id")
+	pdf, err := h.Payments.Label(r.Context(), httpx.Me(r), id)
+	if err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/pdf")
+	w.Header().Set("Content-Disposition", `attachment; filename="zencial-label.pdf"`)
+	w.Header().Set("Cache-Control", "no-store") // it has both home addresses on it
+	_, err = w.Write(pdf)
+	return err
+}
+
 func (h *Handler) buy(w http.ResponseWriter, r *http.Request) error {
-	id, url, err := h.Payments.Buy(r.Context(), httpx.Me(r), chi.URLParam(r, "id"))
+	var in struct {
+		Address     address `json:"address"`
+		Carrier     string  `json:"carrier"`
+		SaveAddress bool    `json:"save_address"`
+	}
+	if err := httpx.Decode(w, r, &in); err != nil {
+		return err
+	}
+	id, url, err := h.Payments.Buy(r.Context(), httpx.Me(r), chi.URLParam(r, "id"),
+		marketplace.Purchase{Address: marketplace.Address(in.Address), Carrier: in.Carrier, SaveAddress: in.SaveAddress})
 	if err != nil {
 		return err
 	}
@@ -154,17 +240,28 @@ func (h *Handler) transition(fn func(ctx context.Context, user, id string) (mark
 	}
 }
 
-// Webhook receives provider events. It is mounted outside auth; the signature proves the sender.
+// Webhook receives payment events and TrackingWebhook the carriers' scans. Both are mounted outside auth; the signature proves the sender.
 func (h *Handler) Webhook(w http.ResponseWriter, r *http.Request) {
+	receive(w, r, func(body []byte) error {
+		return h.Payments.HandleWebhook(r.Context(), body, r.Header.Get("Stripe-Signature"))
+	})
+}
+
+func (h *Handler) TrackingWebhook(w http.ResponseWriter, r *http.Request) {
+	receive(w, r, func(body []byte) error { return h.Payments.HandleTracking(r.Context(), body) })
+}
+
+func receive(w http.ResponseWriter, r *http.Request, handle func(body []byte) error) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
 	if err != nil {
 		http.Error(w, "too large", http.StatusRequestEntityTooLarge)
 		return
 	}
-	switch err := h.Payments.HandleWebhook(r.Context(), body, r.Header.Get("Stripe-Signature")); {
+	switch err := handle(body); {
 	case errors.Is(err, marketplace.ErrBadSignature):
 		http.Error(w, "bad signature", http.StatusBadRequest)
 	case err != nil:
+		slog.Error("webhook failed", "path", r.URL.Path, "err", err)
 		http.Error(w, "failed", http.StatusInternalServerError)
 	default:
 		w.WriteHeader(http.StatusOK)
@@ -185,6 +282,7 @@ type Listing struct {
 	Seller      httpx.User    `json:"seller"`
 	Media       []httpx.Media `json:"media"`
 	Buyable     bool          `json:"buyable"`
+	ParcelSize  string        `json:"parcel_size"`
 	Communities []community   `json:"communities"`
 }
 
@@ -196,7 +294,7 @@ type community struct {
 
 func ListingOf(l marketplace.Listing) Listing {
 	return Listing{l.ID, l.Title, l.Description, l.PriceMinor, l.Currency, l.Category, l.Condition, l.Location, l.Status, l.CreatedAt,
-		httpx.UserOf(l.Seller), httpx.MediaList(l.Media), l.Buyable(),
+		httpx.UserOf(l.Seller), httpx.MediaList(l.Media), l.Buyable(), l.ParcelSize,
 		httpx.Map(l.Communities, func(c marketplace.CommunityRef) community { return community(c) })}
 }
 
@@ -205,6 +303,7 @@ type order struct {
 	Status        string      `json:"status"`
 	AmountMinor   int64       `json:"amount_minor"`
 	FeeMinor      int64       `json:"fee_minor"`
+	ShippingMinor int64       `json:"shipping_minor"`
 	Currency      string      `json:"currency"`
 	CreatedAt     time.Time   `json:"created_at"`
 	PaidAt        *time.Time  `json:"paid_at"`
@@ -216,6 +315,15 @@ type order struct {
 	Listing       listingRef  `json:"listing"`
 	Buyer         *httpx.User `json:"buyer"`
 	Seller        *httpx.User `json:"seller"`
+	Shipping      *shipping   `json:"shipping"`
+}
+
+// shipping is null on orders the seller ships by hand.
+type shipping struct {
+	Carrier        string `json:"carrier"`
+	Labelled       bool   `json:"labelled"`
+	TrackingNumber string `json:"tracking_number"`
+	TrackingURL    string `json:"tracking_url"`
 }
 
 type listingRef struct {
@@ -225,6 +333,10 @@ type listingRef struct {
 }
 
 func orderOf(o marketplace.Order, viewer string) order {
-	return order{o.ID, o.Status, o.AmountMinor, o.FeeMinor, o.Currency, o.CreatedAt, o.PaidAt, o.ShippedAt, o.CompletedAt, o.AutoReleaseAt(), o.AutoRefundAt(),
-		o.RoleOf(viewer), listingRef{o.ListingID, o.Title, httpx.MediaList(o.ListingMedia)}, httpx.UserOrNil(o.Buyer), httpx.UserOrNil(o.Seller)}
+	var sh *shipping
+	if s := o.Shipping; s != nil {
+		sh = &shipping{s.Carrier, s.ShipmentID != 0, s.TrackingNumber, s.TrackingURL()}
+	}
+	return order{o.ID, o.Status, o.AmountMinor, o.FeeMinor, o.ShippingMinor, o.Currency, o.CreatedAt, o.PaidAt, o.ShippedAt, o.CompletedAt, o.AutoReleaseAt(), o.AutoRefundAt(),
+		o.RoleOf(viewer), listingRef{o.ListingID, o.Title, httpx.MediaList(o.ListingMedia)}, httpx.UserOrNil(o.Buyer), httpx.UserOrNil(o.Seller), sh}
 }

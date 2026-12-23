@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"zencial/internal/core"
@@ -50,9 +51,23 @@ func (r Orders) event(ctx context.Context, id, status string) error {
 
 func (r Orders) Create(ctx context.Context, o marketplace.NewOrder) (id string, err error) {
 	err = r.DB.Tx(ctx, func(tx pg.DB) error {
-		if err := tx.QueryRow(ctx, `insert into orders (listing_id, buyer_id, seller_id, title, amount_minor, fee_minor, currency)
-			values ($1, $2, $3, $4, $5, $6, $7) returning id`, o.ListingID, o.BuyerID, o.SellerID, o.Title, o.Amount, o.Fee, o.Currency).Scan(&id); err != nil {
+		if err := tx.QueryRow(ctx, `insert into orders (listing_id, buyer_id, seller_id, title, amount_minor, fee_minor, currency, shipping_minor)
+			values ($1, $2, $3, $4, $5, $6, $7, $8) returning id`, o.ListingID, o.BuyerID, o.SellerID, o.Title, o.Amount, o.Fee, o.Currency, o.ShippingMinor).Scan(&id); err != nil {
 			return err
+		}
+		if _, err := tx.Exec(ctx, `insert into order_shipping (order_id, carrier, product_code, service_codes, parcel_size) values ($1, $2, $3, $4, $5)`,
+			id, o.Shipping.Carrier, o.Shipping.Product, o.Shipping.Services, o.Shipping.ParcelSize); err != nil {
+			return err
+		}
+		for _, p := range []struct {
+			role, user string
+			a          marketplace.Address
+		}{{"buyer", o.BuyerID, o.To}, {"seller", o.SellerID, o.From}} {
+			if _, err := tx.Exec(ctx, `insert into order_addresses (order_id, role, user_id, name, line1, line2, postal_code, city, country, phone)
+				values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`, id, p.role, p.user,
+				p.a.Name, p.a.Line1, p.a.Line2, p.a.PostalCode, p.a.City, p.a.Country, p.a.Phone); err != nil {
+				return err
+			}
 		}
 		return Orders{tx}.event(ctx, id, "pending")
 	})
@@ -66,16 +81,38 @@ func (r Orders) SetCheckout(ctx context.Context, id, session string) error {
 
 func (r Orders) Cancel(ctx context.Context, id string) error { return r.event(ctx, id, "cancelled") }
 
+// shippingCols reads order_shipping sh, left joined; scan them with nullShipping.
+const shippingCols = `sh.carrier, coalesce(sh.product_code, ''), coalesce(sh.service_codes, ''), coalesce(sh.parcel_size, ''),
+	coalesce(sh.tracking_number, ''), coalesce(sh.shipment_id, 0), sh.booked_at`
+
+type nullShipping struct {
+	carrier *string
+	s       marketplace.Shipping
+}
+
+func (n *nullShipping) dest() []any {
+	return []any{&n.carrier, &n.s.Product, &n.s.Services, &n.s.ParcelSize, &n.s.TrackingNumber, &n.s.ShipmentID, &n.s.BookedAt}
+}
+
+func (n nullShipping) ref() *marketplace.Shipping {
+	if n.carrier == nil {
+		return nil
+	}
+	n.s.Carrier = *n.carrier
+	return &n.s
+}
+
 var selectOrder = `select o.id, o.status, o.amount_minor, o.fee_minor, o.currency, o.created_at, o.paid_at, o.shipped_at, o.completed_at,
-	o.listing_id, o.title, ` + pg.UserCols("b") + `, ` + pg.UserCols("s") + `
-	from order_state o left join users b on b.id = o.buyer_id left join users s on s.id = o.seller_id`
+	o.listing_id, o.title, o.shipping_minor, ` + shippingCols + `, ` + pg.UserCols("b") + `, ` + pg.UserCols("s") + `
+	from order_state o left join users b on b.id = o.buyer_id left join users s on s.id = o.seller_id left join order_shipping sh on sh.order_id = o.id`
 
 func (r Orders) list(ctx context.Context, sql string, args ...any) ([]marketplace.Order, error) {
 	os, err := pg.List(ctx, r.DB, func(row pg.Row) (o marketplace.Order, err error) {
 		var b, s pg.NullUser
-		dest := []any{&o.ID, &o.Status, &o.AmountMinor, &o.FeeMinor, &o.Currency, &o.CreatedAt, &o.PaidAt, &o.ShippedAt, &o.CompletedAt, &o.ListingID, &o.Title}
-		err = row.Scan(append(append(dest, b.Dest()...), s.Dest()...)...)
-		o.Buyer, o.Seller = b.Ref(), s.Ref()
+		var sh nullShipping
+		dest := []any{&o.ID, &o.Status, &o.AmountMinor, &o.FeeMinor, &o.Currency, &o.CreatedAt, &o.PaidAt, &o.ShippedAt, &o.CompletedAt, &o.ListingID, &o.Title, &o.ShippingMinor}
+		err = row.Scan(slices.Concat(dest, sh.dest(), b.Dest(), s.Dest())...)
+		o.Buyer, o.Seller, o.Shipping = b.Ref(), s.Ref(), sh.ref()
 		return
 	}, sql, args...)
 	if err != nil || len(os) == 0 {
@@ -113,10 +150,12 @@ func (r Orders) Lock(ctx context.Context, id string) (o marketplace.LockedOrder,
 	if _, err = r.DB.Exec(ctx, `select 1 from orders where id = $1 for update`, id); err != nil {
 		return
 	}
+	var sh nullShipping
 	err = r.DB.QueryRow(ctx, `select o.id, coalesce(o.listing_id::text, ''), coalesce(o.buyer_id::text, ''), coalesce(o.seller_id::text, ''),
-		o.status, o.amount_minor, o.fee_minor, o.currency, coalesce(o.payment_intent, ''), coalesce(u.stripe_account_id, '')
-		from order_state o left join users u on u.id = o.seller_id where o.id = $1`, id).
-		Scan(&o.ID, &o.ListingID, &o.BuyerID, &o.SellerID, &o.Status, &o.Amount, &o.Fee, &o.Currency, &o.PaymentIntent, &o.SellerAccount)
+		o.status, o.amount_minor, o.fee_minor, o.currency, coalesce(o.payment_intent, ''), coalesce(u.stripe_account_id, ''), `+shippingCols+`
+		from order_state o left join users u on u.id = o.seller_id left join order_shipping sh on sh.order_id = o.id where o.id = $1`, id).
+		Scan(append([]any{&o.ID, &o.ListingID, &o.BuyerID, &o.SellerID, &o.Status, &o.Amount, &o.Fee, &o.Currency, &o.PaymentIntent, &o.SellerAccount}, sh.dest()...)...)
+	o.Shipping = sh.ref()
 	return
 }
 
@@ -142,13 +181,43 @@ func (r Orders) ShippedBefore(ctx context.Context, t time.Time) ([]string, error
 	return pg.Strings(ctx, r.DB, `select id from order_state where status = 'shipped' and shipped_at < $1`, t)
 }
 
-func (r Orders) UnshippedSince(ctx context.Context, t time.Time) ([]string, error) {
-	return pg.Strings(ctx, r.DB, `select id from order_state where status = 'paid' and paid_at < $1`, t)
+func (r Orders) UnshippedSince(ctx context.Context, t, booked time.Time) ([]string, error) {
+	return pg.Strings(ctx, r.DB, `select o.id from order_state o left join order_shipping sh on sh.order_id = o.id
+		where o.status = 'paid' and o.paid_at < $1 and (sh.booked_at is null or sh.booked_at < $2)`, t, booked)
 }
 
 func (r Orders) CancelStale(ctx context.Context, t time.Time) error {
 	_, err := r.DB.Exec(ctx, `insert into order_events (order_id, status)
 		select id, 'cancelled' from order_state where status = 'pending' and checkout_session is null and created_at < $1`, t)
+	return err
+}
+
+func (r Orders) Parcel(ctx context.Context, orderID string) (p marketplace.Parcel, err error) {
+	var size string
+	err = r.DB.QueryRow(ctx, `select sh.order_id, sh.product_code, sh.service_codes, sh.parcel_size, fu.email, tu.email,
+			f.name, f.line1, f.line2, f.postal_code, f.city, f.country, f.phone, t.name, t.line1, t.line2, t.postal_code, t.city, t.country, t.phone
+		from order_shipping sh
+		join order_addresses f on f.order_id = sh.order_id and f.role = 'seller' join users fu on fu.id = f.user_id
+		join order_addresses t on t.order_id = sh.order_id and t.role = 'buyer' join users tu on tu.id = t.user_id
+		where sh.order_id = $1`, orderID).
+		Scan(slices.Concat([]any{&p.OrderID, &p.Product, &p.Services, &size, &p.FromEmail, &p.ToEmail}, addressDest(&p.From), addressDest(&p.To))...)
+	p.Grams = marketplace.MaxGrams[size]
+	return
+}
+
+func (r Orders) SetShipment(ctx context.Context, orderID string, s marketplace.Shipment) error {
+	_, err := r.DB.Exec(ctx, `update order_shipping set shipment_id = $2, tracking_number = $3, booked_at = now() where order_id = $1`, orderID, s.ID, s.TrackingNumber)
+	return err
+}
+
+func (r Orders) PaidByShipment(ctx context.Context, shipmentID int64) (id string, err error) {
+	err = r.DB.QueryRow(ctx, `select o.id from order_state o join order_shipping sh on sh.order_id = o.id where sh.shipment_id = $1 and o.status = 'paid'`, shipmentID).Scan(&id)
+	return
+}
+
+func (r Orders) PurgeAddresses(ctx context.Context, t time.Time) error {
+	_, err := r.DB.Exec(ctx, `delete from order_addresses a using order_state o where o.id = a.order_id and o.status in ('completed', 'cancelled', 'refunded')
+		and not exists (select 1 from order_events e where e.order_id = o.id and e.created_at >= $1)`, t)
 	return err
 }
 

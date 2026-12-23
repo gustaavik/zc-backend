@@ -125,8 +125,9 @@ func TestWebhookIsRetriedAfterAFailure(t *testing.T) {
 type oneListing struct{ ListingRepository }
 
 func (oneListing) Get(context.Context, string) (Listing, error) {
-	return Listing{ID: "l", Status: "active", SellerPayouts: true, PriceMinor: 100, Seller: core.UserRef{ID: "s"}}, nil
+	return Listing{ID: "l", Status: "active", SellerPayouts: true, PriceMinor: 100, Seller: core.UserRef{ID: "s"}, ParcelSize: "s", SellerCountry: "DK"}, nil
 }
+func (oneListing) Address(context.Context, string) (Address, error) { return danish, nil }
 
 type brokenCheckout struct{ PaymentGateway }
 
@@ -141,21 +142,22 @@ func (f *fakeOrders) Cancel(ctx context.Context, _ string) error {
 	}
 	return ctx.Err()
 }
-func (f *fakeOrders) CancelStale(context.Context, time.Time) error { return nil }
+func (f *fakeOrders) PurgeAddresses(context.Context, time.Time) error { return nil }
+func (f *fakeOrders) CancelStale(context.Context, time.Time) error    { return nil }
 func (f *fakeOrders) ShippedBefore(context.Context, time.Time) ([]string, error) {
 	return nil, nil
 }
-func (f *fakeOrders) UnshippedSince(context.Context, time.Time) ([]string, error) {
+func (f *fakeOrders) UnshippedSince(context.Context, time.Time, time.Time) ([]string, error) {
 	return []string{"o"}, nil
 }
 
 // A buyer who leaves while the checkout is being made must not keep the listing held.
 func TestFailedCheckoutFreesTheListing(t *testing.T) {
 	s, orders, _ := newService("pending")
-	s.Listings, s.Gateway = oneListing{}, brokenCheckout{}
+	s.Listings, s.Gateway, s.Carrier, s.Rates = oneListing{}, brokenCheckout{}, &fakeCarrier{}, dkRates
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, _, err := s.Buy(ctx, "b", "l"); err == nil || orders.order.Status != "cancelled" {
+	if _, _, err := s.Buy(ctx, "b", "l", Purchase{Address: danish, Carrier: "gls"}); err == nil || orders.order.Status != "cancelled" {
 		t.Fatalf("err %v, order %s", err, orders.order.Status)
 	}
 }

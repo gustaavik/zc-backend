@@ -53,10 +53,10 @@ func TestWebhookMarksOrderPaidOnce(t *testing.T) {
 	must(pool.QueryRow(ctx, `insert into listings (seller_id, title, price_minor) values ($1, 'Cykel', 10000) returning id`, seller).Scan(&listing))
 	db := pg.New(pool)
 	orders := postgres.Orders{DB: db}
-	order, err := orders.Create(ctx, marketplace.NewOrder{ListingID: listing, BuyerID: buyer, SellerID: seller, Title: "Cykel", Currency: "DKK", Amount: 10000, Fee: 500})
+	order, err := orders.Create(ctx, marketplace.NewOrder{ListingID: listing, BuyerID: buyer, SellerID: seller, Title: "Cykel", Currency: "DKK", Amount: 10000, Fee: 500, Shipping: marketplace.Shipping{Carrier: "gls", ParcelSize: "s"}})
 	must(err)
 	// No SetCheckout: as if the API died right after creating the checkout. The order must still be found.
-	if _, err := orders.Create(ctx, marketplace.NewOrder{ListingID: listing, BuyerID: buyer, SellerID: seller, Title: "Cykel", Currency: "DKK", Amount: 1, Fee: 0}); err == nil {
+	if _, err := orders.Create(ctx, marketplace.NewOrder{ListingID: listing, BuyerID: buyer, SellerID: seller, Title: "Cykel", Currency: "DKK", Amount: 1, Fee: 0, Shipping: marketplace.Shipping{Carrier: "gls", ParcelSize: "s"}}); err == nil {
 		t.Fatal("second live order on one listing was allowed")
 	}
 

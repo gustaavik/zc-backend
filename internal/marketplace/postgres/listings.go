@@ -13,13 +13,13 @@ type Listings struct{ pg.DB } // embedded for IsAdmin
 var _ marketplace.ListingRepository = Listings{}
 
 var selectListing = `select l.id, l.title, l.description, l.price_minor, l.currency, l.category, l.condition, l.location, l.status,
-	l.created_at, ` + pg.UserCols("u") + `, u.stripe_payouts_enabled
-	from listings l join users u on u.id = l.seller_id`
+	l.created_at, ` + pg.UserCols("u") + `, u.stripe_payouts_enabled, l.parcel_size, coalesce(a.country, '')
+	from listings l join users u on u.id = l.seller_id left join addresses a on a.user_id = l.seller_id`
 
 func (r Listings) list(ctx context.Context, sql string, args ...any) ([]marketplace.Listing, error) {
 	ls, err := pg.List(ctx, r.DB, func(row pg.Row) (l marketplace.Listing, err error) {
 		dest := []any{&l.ID, &l.Title, &l.Description, &l.PriceMinor, &l.Currency, &l.Category, &l.Condition, &l.Location, &l.Status, &l.CreatedAt}
-		return l, row.Scan(append(append(dest, pg.UserDest(&l.Seller)...), &l.SellerPayouts)...)
+		return l, row.Scan(append(append(dest, pg.UserDest(&l.Seller)...), &l.SellerPayouts, &l.ParcelSize, &l.SellerCountry)...)
 	}, sql, args...)
 	if err != nil || len(ls) == 0 {
 		return ls, err
@@ -80,9 +80,9 @@ func setMedia(ctx context.Context, tx pg.DB, listingID string, ids []string) err
 
 func (r Listings) Create(ctx context.Context, seller string, f marketplace.ListingFields) (id string, err error) {
 	err = r.DB.Tx(ctx, func(tx pg.DB) error {
-		if err := tx.QueryRow(ctx, `insert into listings (seller_id, title, description, price_minor, currency, category, condition, location)
-			values ($1, $2, coalesce($3, ''), $4, coalesce($5, 'DKK'), coalesce($6, 'other'), coalesce($7, 'used'), coalesce($8, ''))
-			returning id`, seller, f.Title, f.Description, f.PriceMinor, f.Currency, f.Category, f.Condition, f.Location).Scan(&id); err != nil {
+		if err := tx.QueryRow(ctx, `insert into listings (seller_id, title, description, price_minor, currency, category, condition, location, parcel_size)
+			values ($1, $2, coalesce($3, ''), $4, coalesce($5, 'DKK'), coalesce($6, 'other'), coalesce($7, 'used'), coalesce($8, ''), coalesce($9, ''))
+			returning id`, seller, f.Title, f.Description, f.PriceMinor, f.Currency, f.Category, f.Condition, f.Location, f.ParcelSize).Scan(&id); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `insert into listing_communities (listing_id, community_id)
@@ -103,8 +103,9 @@ func (r Listings) Update(ctx context.Context, id string, f marketplace.ListingFi
 	return r.DB.Tx(ctx, func(tx pg.DB) error {
 		if _, err := tx.Exec(ctx, `update listings set title = coalesce($2, title), description = coalesce($3, description),
 			price_minor = coalesce($4, price_minor), currency = coalesce($5, currency), category = coalesce($6, category),
-			condition = coalesce($7, condition), location = coalesce($8, location), status = coalesce($9, status)
-			where id = $1`, id, f.Title, f.Description, f.PriceMinor, f.Currency, f.Category, f.Condition, f.Location, f.Status); err != nil {
+			condition = coalesce($7, condition), location = coalesce($8, location), status = coalesce($9, status),
+			parcel_size = coalesce($10, parcel_size)
+			where id = $1`, id, f.Title, f.Description, f.PriceMinor, f.Currency, f.Category, f.Condition, f.Location, f.Status, f.ParcelSize); err != nil {
 			return err
 		}
 		if f.MediaIDs != nil {
@@ -146,4 +147,27 @@ func (r Listings) Delete(ctx context.Context, id string) error {
 		_, err := tx.Exec(ctx, `delete from listings where id = $1`, id)
 		return err
 	})
+}
+
+func addressDest(a *marketplace.Address) []any {
+	return []any{&a.Name, &a.Line1, &a.Line2, &a.PostalCode, &a.City, &a.Country, &a.Phone}
+}
+
+func (r Listings) Address(ctx context.Context, user string) (a marketplace.Address, err error) {
+	err = r.DB.QueryRow(ctx, `select name, line1, line2, postal_code, city, country, phone from addresses where user_id = $1`, user).Scan(addressDest(&a)...)
+	return
+}
+
+func (r Listings) SaveAddress(ctx context.Context, user string, a marketplace.Address) error {
+	_, err := r.DB.Exec(ctx, `insert into addresses (user_id, name, line1, line2, postal_code, city, country, phone)
+		values ($1, $2, $3, $4, $5, $6, $7, $8)
+		on conflict (user_id) do update set name = excluded.name, line1 = excluded.line1, line2 = excluded.line2,
+			postal_code = excluded.postal_code, city = excluded.city, country = excluded.country, phone = excluded.phone, updated_at = now()`,
+		user, a.Name, a.Line1, a.Line2, a.PostalCode, a.City, a.Country, a.Phone)
+	return err
+}
+
+func (r Listings) DeleteAddress(ctx context.Context, user string) error {
+	_, err := r.DB.Exec(ctx, `delete from addresses where user_id = $1`, user)
+	return err
 }
