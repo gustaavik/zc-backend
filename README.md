@@ -30,7 +30,7 @@ internal/<feature>/            domain.go   entities + the ports (interfaces) the
                                usecase.go  the rules: validation, permissions, orchestration
 internal/<feature>/postgres/   repository adapter (SQL in, entities out)
 internal/<feature>/httpapi/    HTTP adapter (decode request → use case → JSON presenter)
-internal/<feature>/<tech>/     other adapters: marketplace/stripe, oauth/oidc, media/ffmpeg, media/s3, push/webpush, music/deezer
+internal/<feature>/<tech>/     other adapters: marketplace/stripe, marketplace/shipmondo, oauth/oidc, media/ffmpeg, media/s3, push/webpush, music/deezer
 internal/core/                 shared kernel: error kinds, UserRef, MediaRef, Page, Notifier
 internal/platform/             shared plumbing: httpx (errors → status, JSON, current user), pg (pool/tx wrapper that
                                turns driver errors into core errors), mail (SMTP), realtime (WebSocket hub)
@@ -38,13 +38,13 @@ cmd/api/main.go                composition root: builds adapters, injects them i
 ```
 
 Features: `auth`, `oauth` (Google, Apple, MitID), `users`, `friends`, `posts` (posts, comments, reactions, shares, feed),
-`communities`, `events`, `marketplace` (listings + Stripe Connect orders), `messages`, `notifications`, `push`, `media`,
+`communities`, `events`, `marketplace` (listings + Stripe Connect orders, shipped with GLS or PostNord through Shipmondo), `messages`, `notifications`, `push`, `media`,
 `search` (fans out to the other features' repositories), `gdpr` (export/erase), `moderation` (reports).
 
 Rules of thumb:
 
 - A domain/use-case package never imports pgx, chi, an SDK or an adapter. This prints nothing when that holds:
-  `go list -f '{{.ImportPath}} {{join .Imports " "}}' ./internal/... | grep -vE '/(postgres|httpapi|stripe|oidc|ffmpeg|s3|webpush|deezer) |/platform/' | grep -E 'pgx|chi|stripe-go|oidc|oauth2|aws|webpush|/postgres|/httpapi|platform'`
+  `go list -f '{{.ImportPath}} {{join .Imports " "}}' ./internal/... | grep -vE '/(postgres|httpapi|stripe|shipmondo|oidc|ffmpeg|s3|webpush|deezer) |/platform/' | grep -E 'pgx|chi|stripe-go|oidc|oauth2|aws|webpush|/postgres|/httpapi|platform'`
 - Use cases return `core` errors (`core.ErrNotFound`, `core.Invalid("code")`); `httpx.Fail` maps them to status codes, and the code is
   an i18n key the frontend translates.
 - JSON shapes live in the `httpapi` presenters, so the database can change without breaking the frontend.

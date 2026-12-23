@@ -18,14 +18,14 @@ type Gateway struct {
 
 var _ marketplace.PaymentGateway = Gateway{}
 
-// CreateAccount makes a Danish Express account that can receive transfers.
-func (g Gateway) CreateAccount(ctx context.Context, userID, email string) (string, error) {
+// CreateAccount makes an Express account in the seller's country that can receive transfers.
+func (g Gateway) CreateAccount(ctx context.Context, userID, email, country string) (string, error) {
 	params := &stripe.AccountCreateParams{
-		Type: stripe.String("express"), Country: stripe.String("DK"), Email: stripe.String(email),
+		Type: stripe.String("express"), Country: stripe.String(country), Email: stripe.String(email),
 		Capabilities: &stripe.AccountCreateCapabilitiesParams{Transfers: &stripe.AccountCreateCapabilitiesTransfersParams{Requested: stripe.Bool(true)}},
 		Metadata:     map[string]string{"user_id": userID},
 	}
-	params.SetIdempotencyKey("account-" + userID) // a double click must not open two accounts
+	params.SetIdempotencyKey("account-" + userID + "-" + country) // a double click must not open two accounts
 	a, err := g.Client.V1Accounts.Create(ctx, params)
 	if err != nil {
 		return "", err
@@ -44,6 +44,16 @@ func (g Gateway) OnboardingURL(ctx context.Context, account, refreshURL, returnU
 	return link.URL, nil
 }
 
+func lineItem(name, currency string, amount int64) *stripe.CheckoutSessionCreateLineItemParams {
+	return &stripe.CheckoutSessionCreateLineItemParams{
+		Quantity: stripe.Int64(1),
+		PriceData: &stripe.CheckoutSessionCreateLineItemPriceDataParams{
+			Currency: stripe.String(strings.ToLower(currency)), UnitAmount: stripe.Int64(amount),
+			ProductData: &stripe.CheckoutSessionCreateLineItemPriceDataProductDataParams{Name: stripe.String(name)},
+		},
+	}
+}
+
 func (g Gateway) Checkout(ctx context.Context, c marketplace.Checkout) (string, string, error) {
 	s, err := g.Client.V1CheckoutSessions.Create(ctx, &stripe.CheckoutSessionCreateParams{
 		Mode:              stripe.String("payment"),
@@ -51,13 +61,9 @@ func (g Gateway) Checkout(ctx context.Context, c marketplace.Checkout) (string, 
 		ExpiresAt:         stripe.Int64(c.ExpiresAt.Unix()),
 		SuccessURL:        stripe.String(c.SuccessURL),
 		CancelURL:         stripe.String(c.CancelURL),
-		LineItems: []*stripe.CheckoutSessionCreateLineItemParams{{
-			Quantity: stripe.Int64(1),
-			PriceData: &stripe.CheckoutSessionCreateLineItemPriceDataParams{
-				Currency: stripe.String(strings.ToLower(c.Currency)), UnitAmount: stripe.Int64(c.Amount),
-				ProductData: &stripe.CheckoutSessionCreateLineItemPriceDataProductDataParams{Name: stripe.String(c.Title)},
-			},
-		}},
+		LineItems: []*stripe.CheckoutSessionCreateLineItemParams{
+			lineItem(c.Title, c.Currency, c.Amount), lineItem("Fragt / Shipping", c.Currency, c.Shipping),
+		},
 		PaymentIntentData: &stripe.CheckoutSessionCreatePaymentIntentDataParams{
 			TransferGroup: stripe.String(c.OrderID), Metadata: map[string]string{"order_id": c.OrderID},
 		},

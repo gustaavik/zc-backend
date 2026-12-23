@@ -19,20 +19,26 @@ type Listing struct {
 	CreatedAt                               time.Time
 	Seller                                  core.UserRef
 	SellerPayouts                           bool           // the seller can be paid through Stripe
+	SellerCountry                           string         // from the seller's saved address; empty without one
+	ParcelSize                              string         // s, m or l; empty is local pickup only
 	Communities                             []CommunityRef // the groups it's posted to that the viewer can see; only set by Get
 	Media                                   []core.MediaRef
 }
 
 type CommunityRef struct{ ID, Slug, Name string }
 
-// Buyable is true when the listing can be paid for in the app rather than arranged by message.
-func (l Listing) Buyable() bool { return l.Status == "active" && l.SellerPayouts && l.PriceMinor > 0 }
+// Buyable is true when the listing can be ordered in the app and shipped, rather than arranged by message.
+// Only Scandinavian addresses can be saved, so a seller elsewhere never has a SellerCountry.
+func (l Listing) Buyable() bool {
+	return l.Status == "active" && l.SellerPayouts && l.PriceMinor > 0 && l.ParcelSize != "" && l.SellerCountry != ""
+}
 
 // ListingFields is a new listing or a partial edit; nil fields stay. MediaIDs replaces the images when not nil.
 type ListingFields struct {
 	Title, Description                              *string
 	PriceMinor                                      *int64
 	Currency, Category, Condition, Location, Status *string
+	ParcelSize                                      *string
 	MediaIDs                                        []string
 	CommunityIDs                                    []string // set on create only; a listing's groups can't change
 }
@@ -47,7 +53,8 @@ type ListingQuery struct {
 
 type Order struct {
 	ID, Status                     string // pending, paid, shipped, completed, cancelled, refunded
-	AmountMinor, FeeMinor          int64
+	AmountMinor, FeeMinor          int64  // the item; the buyer also paid ShippingMinor
+	ShippingMinor                  int64
 	Currency                       string
 	CreatedAt                      time.Time
 	PaidAt, ShippedAt, CompletedAt *time.Time
@@ -55,6 +62,7 @@ type Order struct {
 	Title                          string
 	ListingMedia                   []core.MediaRef
 	Buyer, Seller                  *core.UserRef // nil once that account is deleted
+	Shipping                       *Shipping     // nil on orders the seller ships by hand (from before labels)
 }
 
 // AutoRelease is when the seller gets paid if the buyer doesn't confirm or complain.
@@ -63,11 +71,23 @@ const AutoRelease = 7 * 24 * time.Hour
 // AutoRefund is when the buyer gets the money back if the seller never marks a paid order as shipped.
 const AutoRefund = 14 * 24 * time.Hour
 
+// LabelGrace is how long a booked parcel has to be scanned by the carrier, when that ends after AutoRefund.
+// Tracking arrives about once a day, so a parcel handed in on the last day must not be refunded.
+const LabelGrace = 7 * 24 * time.Hour
+
+// AddressRetention is how long an order's addresses are kept after it ends, for claims.
+const AddressRetention = 90 * 24 * time.Hour
+
 func (o Order) AutoRefundAt() *time.Time {
 	if o.PaidAt == nil {
 		return nil
 	}
 	t := o.PaidAt.Add(AutoRefund)
+	if o.Shipping != nil && o.Shipping.BookedAt != nil {
+		if g := o.Shipping.BookedAt.Add(LabelGrace); g.After(t) {
+			t = g
+		}
+	}
 	return &t
 }
 
@@ -91,11 +111,21 @@ func (o Order) RoleOf(user string) string {
 type LockedOrder struct {
 	ID, ListingID, BuyerID, SellerID, Status, Currency, PaymentIntent, SellerAccount string
 	Amount, Fee                                                                      int64
+	Shipping                                                                         *Shipping // nil when shipped by hand
 }
 
 type NewOrder struct {
 	ListingID, BuyerID, SellerID, Title, Currency string
-	Amount, Fee                                   int64
+	Amount, Fee, ShippingMinor                    int64
+	Shipping                                      Shipping
+	From, To                                      Address
+}
+
+// Purchase is what the buyer fills in at checkout.
+type Purchase struct {
+	Address     Address
+	Carrier     string
+	SaveAddress bool
 }
 
 type ListingRepository interface {
@@ -112,6 +142,11 @@ type ListingRepository interface {
 	Communities(ctx context.Context, viewer, id string) ([]CommunityRef, error)
 	MemberOfAll(ctx context.Context, user string, communityIDs []string) (bool, error)
 	Delete(ctx context.Context, id string) error
+
+	// Address is the user's saved address, or ErrNotFound.
+	Address(ctx context.Context, user string) (Address, error)
+	SaveAddress(ctx context.Context, user string, a Address) error
+	DeleteAddress(ctx context.Context, user string) error
 }
 
 type OrderRepository interface {
@@ -134,10 +169,18 @@ type OrderRepository interface {
 	Complete(ctx context.Context, o LockedOrder, transferID string) error
 	Refund(ctx context.Context, o LockedOrder) error
 	ShippedBefore(ctx context.Context, t time.Time) ([]string, error)
-	// UnshippedSince lists orders paid before t that are still waiting to be shipped.
-	UnshippedSince(ctx context.Context, t time.Time) ([]string, error)
+	// UnshippedSince lists orders paid before t that are still waiting to be shipped, unless a label was booked after booked.
+	UnshippedSince(ctx context.Context, t, booked time.Time) ([]string, error)
 	// CancelStale cancels orders older than t that never got a checkout, so nobody can pay for them.
 	CancelStale(ctx context.Context, t time.Time) error
+
+	// Parcel is what the carrier needs to know about an order.
+	Parcel(ctx context.Context, orderID string) (Parcel, error)
+	SetShipment(ctx context.Context, orderID string, s Shipment) error
+	// PaidByShipment finds the order waiting for this shipment to be handed in, or ErrNotFound.
+	PaidByShipment(ctx context.Context, shipmentID int64) (string, error)
+	// PurgeAddresses deletes the addresses of orders that ended before t.
+	PurgeAddresses(ctx context.Context, t time.Time) error
 
 	// ClaimEvent records a payment event; false means it was handled before.
 	ClaimEvent(ctx context.Context, id string) (bool, error)
@@ -150,7 +193,7 @@ type OrderRepository interface {
 
 // PaymentGateway is the payment provider (Stripe Connect).
 type PaymentGateway interface {
-	CreateAccount(ctx context.Context, userID, email string) (string, error)
+	CreateAccount(ctx context.Context, userID, email, country string) (string, error)
 	OnboardingURL(ctx context.Context, account, refreshURL, returnURL string) (string, error)
 	Checkout(ctx context.Context, c Checkout) (sessionID, url string, err error)
 	// Transfer pays the seller; it is idempotent per order.
@@ -162,7 +205,7 @@ type PaymentGateway interface {
 
 type Checkout struct {
 	OrderID, Title, Currency, SuccessURL, CancelURL string
-	Amount                                          int64
+	Amount, Shipping                                int64
 	ExpiresAt                                       time.Time
 }
 
