@@ -20,23 +20,23 @@ func postCommunityOf(p string) string {
 	when 'event' then (select e.community_id from events e where e.id = ` + p + `.target_id) end)`
 }
 
-// canSeeOf is true when viewer ($1) may read post p: not in a private community (or its events)
+// canSeeOf is true when viewer (a column or param) may read post p: not in a private community (or its events)
 // they are not an active member of, for profile posts allowed by the author's posts_visibility,
 // and for event posts not in an invite-only event they aren't a guest of. Posts whose community or
 // event was deleted are hidden: they'd otherwise pass the private-community check.
-func canSeeOf(p string) string {
+func canSeeOf(p, viewer string) string {
 	return `(` + p + `.target_type <> 'community' or exists (select 1 from communities c0 where c0.id = ` + p + `.target_id))
 	and not exists (select 1 from communities c where c.id = ` + postCommunityOf(p) + ` and c.visibility = 'private'
-	and not exists (select 1 from community_members cm where cm.community_id = c.id and cm.user_id = $1 and cm.status = 'active'))
+	and not exists (select 1 from community_members cm where cm.community_id = c.id and cm.user_id = ` + viewer + ` and cm.status = 'active'))
 	and (` + p + `.target_type <> 'profile' or exists (select 1 from users a where a.id = ` + p + `.author_id
-		and ` + pg.CanView("a.posts_visibility", "a.id", "$1") + `))
+		and ` + pg.CanView("a.posts_visibility", "a.id", viewer) + `))
 	and (` + p + `.target_type <> 'event' or exists (select 1 from events ev where ev.id = ` + p + `.target_id
-		and ` + pg.EventGuest("ev", "$1") + `))`
+		and ` + pg.EventGuest("ev", viewer) + `))`
 }
 
 var (
 	postCommunity = postCommunityOf("p")
-	canSee        = canSeeOf("p")
+	canSee        = canSeeOf("p", "$1")
 	// restricted posts can't be shared: private-community posts, profile posts not meant for everyone
 	// posts in invite-only events, and listing posts (a share couldn't show the listing).
 	restricted = `(exists (select 1 from communities c where c.id = ` + postCommunity + ` and c.visibility = 'private')
@@ -64,7 +64,7 @@ var selectPost = `select p.id, p.body, p.created_at, p.edited_at, p.target_type,
 	left join communities tc on p.target_type = 'community' and tc.id = p.target_id
 	left join events te on p.target_type = 'event' and te.id = p.target_id
 	left join users tu on p.target_type = 'profile' and tu.id = p.target_id
-	left join posts sp on sp.id = p.shared_post_id and sp.deleted_at is null and ` + canSeeOf("sp") + `
+	left join posts sp on sp.id = p.shared_post_id and sp.deleted_at is null and ` + canSeeOf("sp", "$1") + `
 	left join users su on su.id = sp.author_id
 	left join listings pl on pl.id = p.listing_id`
 
@@ -153,10 +153,15 @@ func (r Repo) polls(ctx context.Context, viewer any, postIDs []string) (map[stri
 	return out, err
 }
 
-func (r Repo) CanPoll(ctx context.Context, user, ttype, tid string) (ok bool, err error) {
-	err = r.DB.QueryRow(ctx, `select $2 = 'community' and exists (select 1 from community_members m
-		join communities c on c.id = m.community_id where c.id = $3 and c.slug = $4 and m.user_id = $1
-		and m.status = 'active' and m.role in ('owner', 'moderator'))`, user, ttype, tid, core.SupporterCommunity).Scan(&ok)
+// announcesPoll is true when user runs the community with the address slug and the post is in it.
+func announcesPoll(user, ttype, tid, slug string) string {
+	return `(` + ttype + ` = 'community' and exists (select 1 from community_members cm
+		join communities c on c.id = cm.community_id where c.id = ` + tid + ` and c.slug = ` + slug + ` and cm.user_id = ` + user + `
+		and cm.status = 'active' and cm.role in ('owner', 'moderator')))`
+}
+
+func (r Repo) AnnouncesPoll(ctx context.Context, user, ttype, tid string) (ok bool, err error) {
+	err = r.DB.QueryRow(ctx, `select `+announcesPoll("$1", "$2", "$3", "$4"), user, ttype, tid, core.SupporterCommunity).Scan(&ok)
 	return
 }
 
@@ -165,19 +170,25 @@ func (r Repo) CommunityMembers(ctx context.Context, community string) ([]string,
 }
 
 // PollNotices reads who has been told from their notifications, so a restart neither repeats nor skips anyone.
-// Results go out for a day after the end, to those who were members by then, if anyone voted.
+// Results go out for a day after the end, if anyone voted, to those who can still see the post.
 func (r Repo) PollNotices(ctx context.Context) ([]posts.PollNotice, error) {
 	return pg.List(ctx, r.DB, func(row pg.Row) (x posts.PollNotice, err error) {
 		return x, row.Scan(&x.Kind, &x.PostID, &x.AuthorID, &x.UserID)
-	}, `select k.kind, p.id, p.author_id, m.user_id from polls l join posts p on p.id = l.post_id
-		join community_members m on m.community_id = p.target_id and m.status = 'active'
-		cross join lateral (select case when l.ends_at > now() then 'poll_ending' else 'poll_result' end) k(kind)
+	}, `select k.kind, p.id, p.author_id, t.user_id from polls l join posts p on p.id = l.post_id
+		cross join lateral (select case when l.ends_at > now() then 'poll_ending' else 'poll_result' end,
+			`+announcesPoll("p.author_id", "p.target_type", "p.target_id", "$1")+`) k(kind, announced)
+		cross join lateral (
+			select m.user_id from community_members m where k.announced and m.community_id = p.target_id and m.status = 'active'
+				and case k.kind when 'poll_ending' then m.user_id <> p.author_id
+					and not exists (select 1 from poll_votes v where v.post_id = p.id and v.user_id = m.user_id)
+				else m.created_at < l.ends_at end
+			union select v.user_id from poll_votes v where not k.announced and k.kind = 'poll_result' and v.post_id = p.id
+			union select p.author_id where not k.announced and k.kind = 'poll_result') t(user_id)
 		where l.ends_at between now() - interval '1 day' and now() + interval '1 day'
-		and case k.kind
-			when 'poll_ending' then m.user_id <> p.author_id
-				and not exists (select 1 from poll_votes v where v.post_id = p.id and v.user_id = m.user_id)
-			else m.created_at < l.ends_at and exists (select 1 from poll_votes v where v.post_id = p.id) end
-		and not exists (select 1 from notifications n where n.user_id = m.user_id and n.kind = k.kind and n.subject_id = p.id)`)
+		and (k.kind = 'poll_ending' or exists (select 1 from poll_votes v where v.post_id = p.id))
+		and `+canSeeOf("p", "t.user_id")+`
+		and not exists (select 1 from notifications n where n.user_id = t.user_id and n.kind = k.kind and n.subject_id = p.id)`,
+		core.SupporterCommunity)
 }
 
 func (r Repo) Vote(ctx context.Context, user, postID string, choice int) (bool, error) {

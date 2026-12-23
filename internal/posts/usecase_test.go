@@ -162,6 +162,10 @@ func TestEditCannotEmptyAPost(t *testing.T) {
 	if _, err := s.Edit(context.Background(), "anna", "pub", ""); err != nil {
 		t.Errorf("photo without text: %v", err)
 	}
+	f.post.Poll = &Poll{}
+	if _, err := s.Edit(context.Background(), "anna", "pub", ""); err == nil {
+		t.Error("emptied a poll's question")
+	}
 }
 
 func TestPollValid(t *testing.T) {
