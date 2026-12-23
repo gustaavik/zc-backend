@@ -97,6 +97,9 @@ func (s *Service) Create(ctx context.Context, p NewPost) (Post, error) {
 			if m, err = s.Repo.Meta(ctx, p.AuthorID, *p.SharedPostID); err != nil {
 				return Post{}, err
 			}
+			if !m.Visible || m.Restricted { // it may have been made private since it was shared
+				return Post{}, core.ErrForbidden
+			}
 		}
 		sharedAuthor = m.AuthorID
 	}
@@ -137,7 +140,17 @@ func (s *Service) Edit(ctx context.Context, user, id, body string) (Post, error)
 	if m.AuthorID != user {
 		return Post{}, core.ErrForbidden
 	}
-	if err := s.Repo.UpdateBody(ctx, id, strings.TrimSpace(body)); err != nil {
+	body = strings.TrimSpace(body)
+	if body == "" { // fine only when something else is left to show
+		p, err := s.Repo.Get(ctx, user, id)
+		if err != nil {
+			return Post{}, err
+		}
+		if len(p.Media) == 0 && p.Shared == nil && p.Listing == nil {
+			return Post{}, core.Invalid("post_empty")
+		}
+	}
+	if err := s.Repo.UpdateBody(ctx, id, body); err != nil {
 		return Post{}, err
 	}
 	return s.Repo.Get(ctx, user, id)

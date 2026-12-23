@@ -329,6 +329,12 @@ func metricsMiddleware(next http.Handler) http.Handler {
 		ww := middleware.NewWrapResponseWriter(w, r.ProtoMajor)
 		next.ServeHTTP(ww, r)
 		route := chi.RouteContext(r.Context()).RoutePattern()
-		reqDuration.WithLabelValues(r.Method, route, strconv.Itoa(ww.Status())).Observe(time.Since(start).Seconds())
+		method := r.Method
+		switch method {
+		case "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS":
+		default:
+			method = "other" // clients can send any word, and each would be a new series kept in memory
+		}
+		reqDuration.WithLabelValues(method, route, strconv.Itoa(ww.Status())).Observe(time.Since(start).Seconds())
 	})
 }

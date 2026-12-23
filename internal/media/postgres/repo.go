@@ -31,9 +31,11 @@ func (r Repo) Get(ctx context.Context, id string) (media.Media, error) {
 	return scan(r.DB.QueryRow(ctx, `select `+cols+` from media where id = $1`, id))
 }
 
-// ClaimVideo treats a claim older than 30 minutes as a crashed worker.
+// ClaimVideo treats a claim older than 30 minutes as a crashed worker, and gives up on videos that crashed it three times.
 func (r Repo) ClaimVideo(ctx context.Context) (media.Media, error) {
-	return scan(r.DB.QueryRow(ctx, `update media set claimed_at = now(), attempts = attempts + 1
+	return scan(r.DB.QueryRow(ctx, `with dead as (update media set status = 'failed'
+			where status = 'processing' and kind = 'video' and attempts >= 3 and claimed_at < now() - interval '30 minutes')
+		update media set claimed_at = now(), attempts = attempts + 1
 		where id = (select id from media where status = 'processing' and kind = 'video' and attempts < 3
 			and (claimed_at is null or claimed_at < now() - interval '30 minutes')
 			order by created_at limit 1 for update skip locked)

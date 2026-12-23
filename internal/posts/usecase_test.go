@@ -15,6 +15,7 @@ type fake struct {
 	metas    map[string]Meta
 	comments map[string]CommentMeta
 	created  NewPost
+	post     Post
 	parent   *string
 	notified []string
 }
@@ -31,7 +32,8 @@ func (f *fake) Meta(_ context.Context, viewer, id string) (Meta, error) {
 }
 func (f *fake) CanPostTo(context.Context, string, string, string) (bool, error) { return true, nil }
 func (f *fake) Create(_ context.Context, p NewPost) (string, error)             { f.created = p; return "new", nil }
-func (f *fake) Get(context.Context, string, string) (Post, error)               { return Post{}, nil }
+func (f *fake) Get(context.Context, string, string) (Post, error)               { return f.post, nil }
+func (f *fake) UpdateBody(context.Context, string, string) error                { return nil }
 func (f *fake) CommentMeta(_ context.Context, id string) (CommentMeta, error) {
 	return f.comments[id], nil
 }
@@ -56,9 +58,10 @@ func (f *fake) Notify(_ context.Context, user, _, kind, _, _ string) {
 
 func newSvc() (*Service, *fake) {
 	f := &fake{metas: map[string]Meta{
-		"pub":     {AuthorID: "anna", Visible: true},
-		"private": {AuthorID: "anna", Visible: true, Restricted: true},
-		"share":   {AuthorID: "bo", Visible: true, SharedPostID: ptr("pub")},
+		"pub":      {AuthorID: "anna", Visible: true},
+		"private":  {AuthorID: "anna", Visible: true, Restricted: true},
+		"share":    {AuthorID: "bo", Visible: true, SharedPostID: ptr("pub")},
+		"oldshare": {AuthorID: "bo", Visible: true, SharedPostID: ptr("private")},
 	}, comments: map[string]CommentMeta{"top": {PostID: "pub", AuthorID: "bo"}, "reply": {PostID: "pub", AuthorID: "cy", ParentID: ptr("top")}}}
 	return &Service{Repo: f, Notify: f, Tracks: tracks{}}, f
 }
@@ -108,6 +111,9 @@ func TestCreateRules(t *testing.T) {
 	if !errors.Is(err, core.ErrForbidden) {
 		t.Fatalf("sharing a private community post: got %v", err)
 	}
+	if _, err := s.Create(context.Background(), NewPost{AuthorID: "bo", TargetType: "profile", SharedPostID: ptr("oldshare")}); !errors.Is(err, core.ErrForbidden) {
+		t.Fatalf("sharing a share of a post made private since: got %v", err)
+	}
 	if _, err := s.Create(context.Background(), NewPost{AuthorID: "cy", TargetType: "profile", SharedPostID: ptr("share")}); err != nil {
 		t.Fatal(err)
 	}
@@ -144,5 +150,16 @@ func TestMentions(t *testing.T) {
 	}
 	if want := []string{"anna:comment", "eve:mention"}; !slices.Equal(f.notified, want) {
 		t.Fatalf("notifications: got %v, want %v", f.notified, want)
+	}
+}
+
+func TestEditCannotEmptyAPost(t *testing.T) {
+	s, f := newSvc()
+	if _, err := s.Edit(context.Background(), "anna", "pub", "  "); err == nil {
+		t.Error("post left empty")
+	}
+	f.post.Media = []core.MediaRef{{ID: "m"}}
+	if _, err := s.Edit(context.Background(), "anna", "pub", ""); err != nil {
+		t.Errorf("photo without text: %v", err)
 	}
 }

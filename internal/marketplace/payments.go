@@ -66,7 +66,7 @@ func (s *PaymentService) Buy(ctx context.Context, buyer, listingID string) (orde
 		return "", "", err // conflict "taken": someone is already buying it
 	}
 	session, url, err := s.Gateway.Checkout(ctx, Checkout{OrderID: orderID, Title: l.Title, Currency: l.Currency, Amount: l.PriceMinor,
-		ExpiresAt:  time.Now().Add(30 * time.Minute),
+		ExpiresAt:  time.Now().Add(31 * time.Minute), // Stripe wants at least 30 when the request arrives
 		SuccessURL: s.BaseURL + "/marketplace/orders/" + orderID + "?paid=1", CancelURL: s.BaseURL + "/marketplace/" + l.ID})
 	if err != nil {
 		// Even when the buyer has left: without a checkout, no expiry event would free the listing.
