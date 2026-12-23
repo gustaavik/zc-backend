@@ -147,7 +147,8 @@ func (g Gateway) DeleteCustomer(ctx context.Context, customer string) error {
 }
 
 func (g Gateway) ParseEvent(payload []byte, signature string) (string, error) {
-	ev, err := webhook.ConstructEvent(payload, signature, g.WebhookSecret)
+	// Any API version will do: only the customer id is read, and `stripe listen` sends the account's newest.
+	ev, err := webhook.ConstructEventWithOptions(payload, signature, g.WebhookSecret, webhook.ConstructEventOptions{IgnoreAPIVersionMismatch: true})
 	if err != nil {
 		return "", err
 	}

@@ -92,7 +92,7 @@ func TestParseEvent(t *testing.T) {
 		`{"id":"cs_1","object":"checkout.session","customer":null}`: "",
 	} {
 		p := webhook.GenerateTestSignedPayload(&webhook.UnsignedPayload{Secret: "whsec_test", Payload: fmt.Appendf(nil,
-			`{"id":"evt_1","object":"event","type":"x","api_version":"%s","data":{"object":%s}}`, stripe.APIVersion, object)})
+			`{"id":"evt_1","object":"event","type":"x","api_version":"2099-01-01.newer","data":{"object":%s}}`, object)})
 		if got, err := g.ParseEvent(p.Payload, p.Header); err != nil || got != want {
 			t.Errorf("%s: got %q, err %v", object, got, err)
 		}
