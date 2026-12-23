@@ -17,6 +17,12 @@ import (
 	"zencial/internal/posts/postgres"
 )
 
+type notifier chan string
+
+func (n notifier) Notify(_ context.Context, user, actor, kind, stype, id string) {
+	n <- fmt.Sprint(user, actor, kind, stype, id)
+}
+
 // Only those who run the supporters' community make polls; members get one vote each, which they can change until it ends.
 // TEST_DATABASE_URL=postgres://zencial:zencial@localhost:5432/zencial go test ./...
 func TestPolls(t *testing.T) {
@@ -63,7 +69,8 @@ func TestPolls(t *testing.T) {
 	}
 	club, plain := community(core.SupporterCommunity), community("plain-"+sfx)
 
-	svc := &posts.Service{Repo: postgres.Repo{DB: pg.New(pool)}}
+	told := make(notifier, 10)
+	svc := &posts.Service{Repo: postgres.Repo{DB: pg.New(pool)}, Notify: told}
 	create := func(by, target string, options ...string) (posts.Post, error) {
 		return svc.Create(ctx, posts.NewPost{AuthorID: by, TargetType: "community", TargetID: target, Body: "Hvad nu?",
 			Poll: &posts.NewPoll{Options: options, Days: 7}})
@@ -73,8 +80,19 @@ func TestPolls(t *testing.T) {
 			t.Errorf("poll by/in %s: %v", what, err)
 		}
 	}
+	pending := user("pen") // hasn't been let in, so isn't told
+	_, err = pool.Exec(ctx, `insert into community_members (community_id, user_id, status) values ($1, $2, 'pending')`, club, pending)
+	must(err)
 	p, err := create(owner, club, "Mørkt tema", " Grupper ", "Kalender")
 	must(err)
+	select {
+	case got := <-told:
+		if want := fmt.Sprint(fan, owner, "poll", "post", p.ID); got != want {
+			t.Errorf("told %s, want %s", got, want)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the member wasn't told about the poll")
+	}
 	if p.Poll == nil || !reflect.DeepEqual(p.Poll.Options, []string{"Mørkt tema", "Grupper", "Kalender"}) || p.Poll.ShowsResults() {
 		t.Fatalf("poll %+v", p.Poll)
 	}
@@ -121,6 +139,9 @@ func TestPolls(t *testing.T) {
 	votes(p, 0, 2, 0, 0)
 	if !p.Poll.Closed {
 		t.Error("still open")
+	}
+	if len(told) > 0 {
+		t.Errorf("also told %s", <-told)
 	}
 	must(svc.Delete(ctx, owner, p.ID))
 	var left int

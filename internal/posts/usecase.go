@@ -121,7 +121,25 @@ func (s *Service) Create(ctx context.Context, p NewPost) (Post, error) {
 	if sharedAuthor != "" && sharedAuthor != p.AuthorID {
 		s.Notify.Notify(ctx, sharedAuthor, p.AuthorID, "share", "post", *p.SharedPostID)
 	}
+	if p.Poll != nil {
+		go s.notifyPoll(context.WithoutCancel(ctx), p.AuthorID, p.TargetID, id) // the author needn't wait for it
+	}
 	return s.Repo.Get(ctx, p.AuthorID, id)
+}
+
+// notifyPoll tells the community's other members about a new poll. The poll is already saved, so a failure is logged.
+// shortcut: one insert and push per member, move to a batch insert and a push queue at a few thousand members.
+func (s *Service) notifyPoll(ctx context.Context, author, community, postID string) {
+	ids, err := s.Repo.CommunityMembers(ctx, community)
+	if err != nil {
+		slog.Error("poll members", "err", err)
+		return
+	}
+	for _, id := range ids {
+		if id != author {
+			s.Notify.Notify(ctx, id, author, "poll", "post", postID)
+		}
+	}
 }
 
 // valid trims the options and checks there are 2-6 different ones, running for at most 30 days.

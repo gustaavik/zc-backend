@@ -160,6 +160,10 @@ func (r Repo) CanPoll(ctx context.Context, user, ttype, tid string) (ok bool, er
 	return
 }
 
+func (r Repo) CommunityMembers(ctx context.Context, community string) ([]string, error) {
+	return pg.Strings(ctx, r.DB, `select user_id from community_members where community_id = $1 and status = 'active'`, community)
+}
+
 func (r Repo) Vote(ctx context.Context, user, postID string, choice int) (bool, error) {
 	n, err := r.DB.Exec(ctx, `insert into poll_votes (post_id, user_id, choice)
 		select post_id, $2, $3 from polls where post_id = $1 and ends_at > now()

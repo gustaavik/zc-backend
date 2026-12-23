@@ -118,6 +118,8 @@ type Repository interface {
 	CanModerate(ctx context.Context, user, ttype, tid string) (bool, error)
 	// CanPoll is true for those who run the supporters' community, posting in it.
 	CanPoll(ctx context.Context, user, ttype, tid string) (bool, error)
+	// CommunityMembers returns the ids of a community's active members.
+	CommunityMembers(ctx context.Context, community string) ([]string, error)
 	// Vote sets or changes user's choice; false when the poll has ended.
 	Vote(ctx context.Context, user, postID string, choice int) (open bool, err error)
 	OwnsMedia(ctx context.Context, user string, ids []string) (bool, error)
