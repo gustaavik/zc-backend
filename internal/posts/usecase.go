@@ -66,15 +66,8 @@ func (s *Service) Create(ctx context.Context, p NewPost) (Post, error) {
 	if !ok {
 		return Post{}, core.ErrForbidden
 	}
-	if p.Poll != nil {
-		if ok, err := s.Repo.CanPoll(ctx, p.AuthorID, p.TargetType, p.TargetID); err != nil {
-			return Post{}, err
-		} else if !ok {
-			return Post{}, core.ErrForbidden
-		}
-		if p.Body == "" || !p.Poll.valid() {
-			return Post{}, core.Invalid("poll_invalid")
-		}
+	if p.Poll != nil && (p.Body == "" || !p.Poll.valid()) {
+		return Post{}, core.Invalid("poll_invalid")
 	}
 	if len(p.MediaIDs) > 0 {
 		if ok, err := s.Repo.OwnsMedia(ctx, p.AuthorID, p.MediaIDs); err != nil {
@@ -123,27 +116,33 @@ func (s *Service) Create(ctx context.Context, p NewPost) (Post, error) {
 		s.Notify.Notify(ctx, sharedAuthor, p.AuthorID, "share", "post", *p.SharedPostID)
 	}
 	if p.Poll != nil {
-		go s.notifyPoll(context.WithoutCancel(ctx), p.AuthorID, p.TargetID, id) // the author needn't wait for it
+		go s.notifyPoll(context.WithoutCancel(ctx), p, id) // the author needn't wait for it
 	}
 	return s.Repo.Get(ctx, p.AuthorID, id)
 }
 
-// notifyPoll tells the community's other members about a new poll. The poll is already saved, so a failure is logged.
+// notifyPoll tells the community's other members about a new poll, if it's one to announce. The poll is already saved, so a failure is logged.
 // shortcut: one insert and push per member, move to a batch insert and a push queue at a few thousand members.
-func (s *Service) notifyPoll(ctx context.Context, author, community, postID string) {
-	ids, err := s.Repo.CommunityMembers(ctx, community)
+func (s *Service) notifyPoll(ctx context.Context, p NewPost, postID string) {
+	if ok, err := s.Repo.AnnouncesPoll(ctx, p.AuthorID, p.TargetType, p.TargetID); err != nil {
+		slog.Error("poll announcement", "err", err)
+		return
+	} else if !ok {
+		return
+	}
+	ids, err := s.Repo.CommunityMembers(ctx, p.TargetID)
 	if err != nil {
 		slog.Error("poll members", "err", err)
 		return
 	}
 	for _, id := range ids {
-		if id != author {
-			s.Notify.Notify(ctx, id, author, "poll", "post", postID)
+		if id != p.AuthorID {
+			s.Notify.Notify(ctx, id, p.AuthorID, "poll", "post", postID)
 		}
 	}
 }
 
-// RunPollNotices reminds members to vote before a poll ends and tells them the result after.
+// RunPollNotices sends the reminders to vote and the results that are due.
 func (s *Service) RunPollNotices(ctx context.Context) {
 	t := time.NewTicker(5 * time.Minute)
 	defer t.Stop()
@@ -228,6 +227,9 @@ func (s *Service) Edit(ctx context.Context, user, id, body string) (Post, error)
 		p, err := s.Repo.Get(ctx, user, id)
 		if err != nil {
 			return Post{}, err
+		}
+		if p.Poll != nil { // the body is its question
+			return Post{}, core.Invalid("poll_invalid")
 		}
 		if len(p.Media) == 0 && p.Shared == nil && p.Listing == nil {
 			return Post{}, core.Invalid("post_empty")

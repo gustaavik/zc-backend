@@ -25,7 +25,7 @@ func (n notifier) Notify(_ context.Context, user, actor, kind, stype, id string)
 	n <- fmt.Sprint(user, actor, kind, stype, id)
 }
 
-// Only those who run the supporters' community make polls; members get one vote each, which they can change until it ends.
+// Polls by those who run the supporters' community are announced to it; members get one vote each, which they can change until it ends.
 // TEST_DATABASE_URL=postgres://zencial:zencial@localhost:5432/zencial go test ./...
 func TestPolls(t *testing.T) {
 	url := os.Getenv("TEST_DATABASE_URL")
@@ -77,10 +77,8 @@ func TestPolls(t *testing.T) {
 		return svc.Create(ctx, posts.NewPost{AuthorID: by, TargetType: "community", TargetID: target, Body: "Hvad nu?",
 			Poll: &posts.NewPoll{Options: options, Days: 7}})
 	}
-	for what, c := range map[string][2]string{"a member": {fan, club}, "another community": {owner, plain}} {
-		if _, err := create(c[0], c[1], "A", "B"); !errors.Is(err, core.ErrForbidden) {
-			t.Errorf("poll by/in %s: %v", what, err)
-		}
+	if _, err := create(other, plain, "A", "B"); !errors.Is(err, core.ErrForbidden) {
+		t.Errorf("poll by a non-member: %v", err)
 	}
 	pending := user("pen") // hasn't been let in, so isn't told
 	_, err = pool.Exec(ctx, `insert into community_members (community_id, user_id, status) values ($1, $2, 'pending')`, club, pending)
@@ -196,5 +194,89 @@ func TestPolls(t *testing.T) {
 	must(pool.QueryRow(ctx, `select count(*) from poll_votes where post_id = $1`, p.ID).Scan(&left))
 	if left != 0 {
 		t.Errorf("%d votes left after deleting the poll", left)
+	}
+}
+
+// Anyone who may post somewhere can make a poll there. Nobody is told until it ends; then its author and voters are.
+func TestUnannouncedPolls(t *testing.T) {
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	sfx := fmt.Sprint(time.Now().UnixNano() % 1e9)
+	user := func(name string) (id string) {
+		must(pool.QueryRow(ctx, `insert into users (email, handle, display_name) values ($1, $2, 'P') returning id`, name+sfx+"@t.dk", name+"_"+sfx).Scan(&id))
+		t.Cleanup(func() { pool.Exec(ctx, `delete from users where id = $1`, id) })
+		return
+	}
+	owner, author, voter, left, silent := user("uow"), user("uau"), user("uvo"), user("ule"), user("usi")
+	var group, event string
+	must(pool.QueryRow(ctx, `insert into communities (slug, name, visibility, owner_id) values ($1, 'P', 'private', $2) returning id`, "polls-"+sfx, owner).Scan(&group))
+	_, err = pool.Exec(ctx, `insert into community_members (community_id, user_id, role) select $1, u, case when u = $2 then 'owner' else 'member' end
+		from unnest($3::uuid[]) u`, group, owner, []string{owner, author, voter, left, silent})
+	must(err)
+	must(pool.QueryRow(ctx, `insert into events (host_id, title, starts_at) values ($1, 'P', now()) returning id`, owner).Scan(&event))
+
+	told := make(notifier, 10)
+	repo := postgres.Repo{DB: pg.New(pool)}
+	svc := &posts.Service{Repo: repo, Notify: told}
+	due := func(post string) (got []string) {
+		t.Helper()
+		notices, err := repo.PollNotices(ctx)
+		must(err)
+		for _, n := range notices {
+			if n.PostID == post {
+				got = append(got, n.Kind+" "+n.UserID)
+			}
+		}
+		slices.Sort(got)
+		return
+	}
+	for ttype, tid := range map[string]string{"profile": author, "community": group, "event": event} {
+		p, err := svc.Create(ctx, posts.NewPost{AuthorID: author, TargetType: ttype, TargetID: tid, Body: "Hvad nu?",
+			Poll: &posts.NewPoll{Options: []string{"A", "B"}, Days: 1}})
+		must(err)
+		if ok, err := repo.AnnouncesPoll(ctx, author, ttype, tid); ok || err != nil {
+			t.Errorf("%s poll announced: %v %v", ttype, ok, err)
+		}
+		_, err = pool.Exec(ctx, `update polls set ends_at = now() + interval '1 hour' where post_id = $1`, p.ID)
+		must(err)
+		if got := due(p.ID); len(got) > 0 {
+			t.Errorf("%s: due before the end: %v", ttype, got)
+		}
+		voters := []string{voter}
+		if ttype == "community" {
+			voters = append(voters, left)
+		}
+		for _, v := range voters {
+			_, err = svc.Vote(ctx, v, p.ID, 1)
+			must(err)
+		}
+		if ttype == "community" { // no longer sees the post, so isn't told the result
+			_, err = pool.Exec(ctx, `delete from community_members where community_id = $1 and user_id = $2`, group, left)
+			must(err)
+		}
+		_, err = pool.Exec(ctx, `update polls set ends_at = now() where post_id = $1`, p.ID)
+		must(err)
+		want := []string{"poll_result " + author, "poll_result " + voter}
+		slices.Sort(want)
+		if got := due(p.ID); !slices.Equal(got, want) {
+			t.Errorf("%s: due %v, want %v", ttype, got, want)
+		}
+	}
+	if len(told) > 0 {
+		t.Errorf("told %s", <-told)
 	}
 }

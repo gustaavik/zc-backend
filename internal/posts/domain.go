@@ -42,7 +42,7 @@ type Poll struct {
 // ShowsResults hides how others voted until the viewer has, so the count doesn't sway them.
 func (p Poll) ShowsResults() bool { return p.Closed || p.MyChoice != nil }
 
-// PollNotice is due to a member: poll_ending in a poll's last day if they haven't voted, poll_result once it has ended.
+// PollNotice is due to a user: poll_ending in an announced poll's last day if they haven't voted, poll_result once a poll has ended.
 type PollNotice struct{ Kind, PostID, AuthorID, UserID string }
 
 type NewPoll struct {
@@ -119,11 +119,12 @@ type Repository interface {
 	Meta(ctx context.Context, viewer, id string) (Meta, error)
 	CanPostTo(ctx context.Context, author, ttype, tid string) (bool, error)
 	CanModerate(ctx context.Context, user, ttype, tid string) (bool, error)
-	// CanPoll is true for those who run the supporters' community, posting in it.
-	CanPoll(ctx context.Context, user, ttype, tid string) (bool, error)
+	// AnnouncesPoll is true for those who run the supporters' community, posting in it: its members are told about the poll.
+	AnnouncesPoll(ctx context.Context, user, ttype, tid string) (bool, error)
 	// CommunityMembers returns the ids of a community's active members.
 	CommunityMembers(ctx context.Context, community string) ([]string, error)
-	// PollNotices lists the notices that are due and haven't been sent.
+	// PollNotices lists the notices that are due and haven't been sent: to all members for an announced poll,
+	// otherwise only the result, to the author and those who voted.
 	PollNotices(ctx context.Context) ([]PollNotice, error)
 	// Vote sets or changes user's choice; false when the poll has ended.
 	Vote(ctx context.Context, user, postID string, choice int) (open bool, err error)
