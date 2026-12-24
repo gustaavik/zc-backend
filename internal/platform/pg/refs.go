@@ -2,7 +2,6 @@ package pg
 
 import (
 	"context"
-	"strings"
 
 	"zencial/internal/core"
 )
@@ -12,9 +11,26 @@ func Contains(param string) string {
 	return `'%' || replace(replace(replace(` + param + `, '\', '\\'), '%', '\%'), '_', '\_') || '%'`
 }
 
-// UserCols selects the columns of a core.UserRef from users aliased a.
+// UserCols selects the columns of a core.UserRef from users aliased a. Someone whose access is revoked for their
+// name shows without it; the stand-in handle has a dash, so no account can ever have it.
 func UserCols(a string) string {
-	return strings.ReplaceAll(`a.id, a.handle, a.display_name, a.avatar_id, a.verified_at is not null, `, "a.", a+".") + Supporter(a)
+	return a + `.id, case when ` + NameHidden(a) + ` then 'hidden-user' else ` + a + `.handle end,
+		case when ` + NameHidden(a) + ` then 'Skjult / Hidden' else ` + a + `.display_name end, ` +
+		a + `.avatar_id, ` + a + `.verified_at is not null, ` + Supporter(a)
+}
+
+// Revoked is true while a moderator has closed the account of user a (users aliased a). A dated one ends by itself.
+func Revoked(a string) string {
+	return `(` + a + `.access_revoked_at is not null and coalesce(` + a + `.access_revoked_until, 'infinity') > now())`
+}
+
+// NameHidden is true while user a (users aliased a) is revoked because of their name.
+func NameHidden(a string) string { return `(` + a + `.name_hidden and ` + Revoked(a) + `)` }
+
+// Blocked is true when either of users a and b (columns or params) has blocked the other.
+func Blocked(a, b string) string {
+	return `exists (select 1 from blocks bl where (bl.blocker_id = ` + a + ` and bl.blocked_id = ` + b + `)
+		or (bl.blocker_id = ` + b + ` and bl.blocked_id = ` + a + `))`
 }
 
 // Supporter is true when user a (users aliased a) has a paid membership and shows it.
@@ -71,13 +87,13 @@ func Media(ctx context.Context, d DB, jt, fk string, owners []string) (map[strin
 }
 
 // TakesRequests is true when owner's requests_from (users aliased o) lets viewer send them a friend request:
-// 'everyone', or 'friends_of_friends' when the two share a friend.
+// 'everyone', or 'friends_of_friends' when the two share a friend. Never across a block.
 func TakesRequests(o, viewer string) string {
-	return `(` + o + `.requests_from = 'everyone' or (` + o + `.requests_from = 'friends_of_friends' and exists (
+	return `(not ` + Blocked(o+".id", viewer) + ` and (` + o + `.requests_from = 'everyone' or (` + o + `.requests_from = 'friends_of_friends' and exists (
 		select 1 from friendships a join friendships b on b.status = 'accepted'
 			and (case when a.requester_id = ` + o + `.id then a.addressee_id else a.requester_id end) in (b.requester_id, b.addressee_id)
 		where a.status = 'accepted' and ` + o + `.id in (a.requester_id, a.addressee_id) and ` + viewer + ` in (b.requester_id, b.addressee_id)
-			and ` + viewer + ` <> ` + o + `.id)))`
+			and ` + viewer + ` <> ` + o + `.id))))`
 }
 
 // CanView is true when viewer may see what owner shared with audience: a column or literal holding

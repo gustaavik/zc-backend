@@ -30,10 +30,10 @@ func scan(r pg.Row) (e events.Event, err error) {
 }
 
 // canSee hides events of private communities from non-members, and invite-only events from anyone
-// not hosting, invited or RSVP'd ($1 is the viewer).
+// not hosting, invited or RSVP'd, and any event across a block ($1 is the viewer).
 var canSee = `(e.community_id is null or exists (select 1 from communities c where c.id = e.community_id and
 	(c.visibility = 'public' or exists (select 1 from community_members m where m.community_id = c.id and m.user_id = $1 and m.status = 'active'))))
-	and ` + pg.EventGuest("e", "$1")
+	and ` + pg.EventGuest("e", "$1") + ` and not ` + pg.Blocked("e.host_id", "$1")
 
 func (r Repo) List(ctx context.Context, viewer string, q events.ListQuery) ([]events.Event, error) {
 	where, order := ` and coalesce(e.ends_at, e.starts_at) >= now()`, `e.starts_at`
@@ -107,7 +107,7 @@ func (r Repo) Invite(ctx context.Context, id, host string, users []string) ([]st
 	return pg.List(ctx, r.DB, func(row pg.Row) (u string, err error) { return u, row.Scan(&u) },
 		`insert into event_invites (event_id, user_id, invited_by)
 		select $1, u, $2 from unnest($3::uuid[]) u join events e on e.id = $1
-		where u <> $2 and case when e.community_id is null
+		where u <> $2 and not `+pg.Blocked("u", "$2")+` and case when e.community_id is null
 			then `+pg.Friends("$2", "u")+`
 			else exists (select 1 from community_members cm where cm.community_id = e.community_id and cm.user_id = u and cm.status = 'active') end
 		on conflict do nothing returning user_id`, id, host, users)
@@ -151,5 +151,5 @@ func (r Repo) Attendees(ctx context.Context, viewer, id string) ([]events.Attend
 		return a, row.Scan(append(pg.UserDest(&a.User), &a.Status)...)
 	}, `select `+pg.UserCols("u")+`, r.status
 		from event_rsvps r join users u on u.id = r.user_id join events e on e.id = r.event_id
-		where r.event_id = $2 and `+canSee+` order by r.status, r.created_at`, viewer, id)
+		where r.event_id = $2 and not `+pg.Blocked("r.user_id", "$1")+` and `+canSee+` order by r.status, r.created_at`, viewer, id)
 }

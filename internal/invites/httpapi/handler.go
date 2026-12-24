@@ -20,19 +20,25 @@ func (h *Handler) Routes(r chi.Router) {
 }
 
 type invite struct {
-	ID        string       `json:"id"`
-	Code      string       `json:"code"`
-	Note      string       `json:"note"`
-	MaxUses   int          `json:"max_uses"`
-	Uses      int          `json:"uses"`
-	ExpiresAt *time.Time   `json:"expires_at"`
-	RevokedAt *time.Time   `json:"revoked_at"`
-	CreatedAt time.Time    `json:"created_at"`
-	Signups   []httpx.User `json:"signups"`
+	ID        string     `json:"id"`
+	Code      string     `json:"code"`
+	Note      string     `json:"note"`
+	MaxUses   int        `json:"max_uses"`
+	Uses      int        `json:"uses"`
+	ExpiresAt *time.Time `json:"expires_at"`
+	RevokedAt *time.Time `json:"revoked_at"`
+	CreatedAt time.Time  `json:"created_at"`
+	Signups   []signup   `json:"signups"`
+}
+
+type signup struct {
+	httpx.User
+	Revoked bool `json:"revoked"`
 }
 
 func present(x invites.Invite) invite {
-	return invite{x.ID, x.Code, x.Note, x.MaxUses, x.Uses, x.ExpiresAt, x.RevokedAt, x.CreatedAt, httpx.Users(x.Signups)}
+	return invite{x.ID, x.Code, x.Note, x.MaxUses, x.Uses, x.ExpiresAt, x.RevokedAt, x.CreatedAt,
+		httpx.Map(x.Signups, func(s invites.Signup) signup { return signup{httpx.UserOf(s.User), s.Revoked} })}
 }
 
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) error {

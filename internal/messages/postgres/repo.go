@@ -182,6 +182,11 @@ func (r Repo) Message(ctx context.Context, id string) (messages.Message, error) 
 	return scanMessage(r.DB.QueryRow(ctx, selectMessage+` where x.id = $2`, nil, id))
 }
 
+func (r Repo) AnyBlocked(ctx context.Context, user string, others []string) (ok bool, err error) {
+	err = r.DB.QueryRow(ctx, `select exists (select 1 from unnest($2::uuid[]) o where `+pg.Blocked("o", "$1")+`)`, user, others).Scan(&ok)
+	return
+}
+
 func (r Repo) MemberIDs(ctx context.Context, convID string) ([]string, error) {
 	return pg.Strings(ctx, r.DB, `select user_id from conversation_members where conversation_id = $1`, convID)
 }

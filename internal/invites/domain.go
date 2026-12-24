@@ -13,7 +13,12 @@ type Invite struct {
 	MaxUses, Uses        int
 	ExpiresAt, RevokedAt *time.Time
 	CreatedAt            time.Time
-	Signups              []core.UserRef // oldest first; deleted accounts are gone, so it can be shorter than Uses
+	Signups              []Signup // oldest first; deleted accounts are gone, so it can be shorter than Uses
+}
+
+type Signup struct {
+	User    core.UserRef
+	Revoked bool // a moderator closed the account
 }
 
 type Repository interface {

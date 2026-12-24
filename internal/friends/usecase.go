@@ -50,3 +50,24 @@ func (s *Service) Add(ctx context.Context, me, them string) (string, error) {
 func (s *Service) Remove(ctx context.Context, me, them string) error {
 	return s.Repo.Remove(ctx, me, them)
 }
+
+// Block isn't told to the other user. Admins can't be blocked: it would hide posts from moderation.
+func (s *Service) Block(ctx context.Context, me, them string) error {
+	if me == them {
+		return core.Invalid("invalid")
+	}
+	if admin, err := s.Repo.IsAdmin(ctx, them); err != nil {
+		return err
+	} else if admin {
+		return core.Invalid("block_admin")
+	}
+	return s.Repo.Block(ctx, me, them)
+}
+
+func (s *Service) Unblock(ctx context.Context, me, them string) error {
+	return s.Repo.Unblock(ctx, me, them)
+}
+
+func (s *Service) Blocks(ctx context.Context, me string) ([]core.UserRef, error) {
+	return s.Repo.Blocks(ctx, me)
+}

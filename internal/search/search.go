@@ -27,7 +27,7 @@ type Events interface {
 	Search(ctx context.Context, viewer, q string, limit int) ([]events.Event, error)
 }
 type Listings interface {
-	Search(ctx context.Context, q string, limit int) ([]marketplace.Listing, error)
+	Search(ctx context.Context, viewer, q string, limit int) ([]marketplace.Listing, error)
 }
 
 type Results struct {
@@ -81,7 +81,7 @@ func (s *Service) Search(ctx context.Context, viewer, q, only string) (Results, 
 		}
 	}
 	if want("listings") {
-		res.Listings, err = s.Listings.Search(ctx, q, limit)
+		res.Listings, err = s.Listings.Search(ctx, viewer, q, limit)
 	}
 	return res, err
 }

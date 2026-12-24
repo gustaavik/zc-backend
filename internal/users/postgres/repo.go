@@ -42,7 +42,8 @@ func (r Repo) Profile(ctx context.Context, viewer, handle string) (p users.Profi
 			(select count(*) from friendships f where f.status = 'accepted' and u.id in (f.requester_id, f.addressee_id)) else 0 end,
 		`+pg.CanView("u.posts_visibility", "u.id", "$1")+`, `+pg.CanView("u.friends_visibility", "u.id", "$1")+`,
 		`+pg.TakesRequests("u", "$1")+`
-		from users u where u.handle = $2`, viewer, handle).
+		from users u where u.handle = $2
+			and not `+pg.Blocked("u.id", "$1")+` and (not `+pg.NameHidden("u")+` or (select v.is_admin from users v where v.id = $1))`, viewer, handle).
 		Scan(&p.ID, &p.Handle, &p.DisplayName, &p.Bio, &p.Location, &p.AvatarID, &p.CoverID, &p.Verified, &p.Supporter, &p.CreatedAt,
 			&p.Friendship, &p.FriendCount, &p.CanSeePosts, &p.CanSeeFriends, &p.AcceptsRequests)
 	return
@@ -69,6 +70,6 @@ func (r Repo) Search(ctx context.Context, viewer, q string, limit int) ([]users.
 	return pg.List(ctx, r.DB, func(row pg.Row) (m users.Match, err error) {
 		return m, row.Scan(append(pg.UserDest(&m.User), &m.Friendship)...)
 	}, `select `+pg.UserCols("u")+`, `+relation+`
-		from users u where (u.handle::text || ' ' || u.display_name) ilike `+pg.Contains("$2")+`
+		from users u where (u.handle::text || ' ' || u.display_name) ilike `+pg.Contains("$2")+` and not `+pg.NameHidden("u")+` and not `+pg.Blocked("u.id", "$1")+`
 		order by similarity(u.handle::text || ' ' || u.display_name, $2) desc limit $3`, viewer, q, limit)
 }

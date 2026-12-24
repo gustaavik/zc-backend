@@ -1,4 +1,4 @@
-// Package friends handles friend requests and friend lists.
+// Package friends handles friend requests, friend lists and blocking.
 package friends
 
 import (
@@ -21,4 +21,10 @@ type Repository interface {
 	Request(ctx context.Context, me, them string) (bool, error)
 	// Remove unfriends, cancels or declines.
 	Remove(ctx context.Context, me, them string) error
+	// Block hides the two from each other and ends any friendship or request between them.
+	Block(ctx context.Context, me, them string) error
+	Unblock(ctx context.Context, me, them string) error
+	// Blocks lists who me has blocked.
+	Blocks(ctx context.Context, me string) ([]core.UserRef, error)
+	IsAdmin(ctx context.Context, user string) (bool, error)
 }

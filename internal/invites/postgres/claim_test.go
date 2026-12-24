@@ -81,6 +81,8 @@ func TestInviteClaim(t *testing.T) {
 	if uses != 2 {
 		t.Fatalf("uses = %d, want 2", uses)
 	}
+	// The admin's list keeps showing the real name of someone revoked for it.
+	pool.Exec(ctx, `update users set access_revoked_at = now() where handle = $1`, "inv_a"+sfx)
 	all, err := repo.List(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -89,7 +91,7 @@ func TestInviteClaim(t *testing.T) {
 	for _, x := range all {
 		if x.ID == inv.ID {
 			for _, u := range x.Signups {
-				got = append(got, u.Handle)
+				got = append(got, u.User.Handle)
 			}
 		}
 	}

@@ -23,9 +23,9 @@ func postCommunityOf(p string) string {
 // canSeeOf is true when viewer (a column or param) may read post p: not in a private community (or its events)
 // they are not an active member of, for profile posts allowed by the author's posts_visibility,
 // and for event posts not in an invite-only event they aren't a guest of. Posts whose community or
-// event was deleted are hidden: they'd otherwise pass the private-community check.
+// event was deleted, or whose author and viewer have a block between them, are hidden: they'd otherwise pass the private-community check.
 func canSeeOf(p, viewer string) string {
-	return `(` + p + `.target_type <> 'community' or exists (select 1 from communities c0 where c0.id = ` + p + `.target_id))
+	return `not ` + pg.Blocked(p+".author_id", viewer) + ` and (` + p + `.target_type <> 'community' or exists (select 1 from communities c0 where c0.id = ` + p + `.target_id))
 	and not exists (select 1 from communities c where c.id = ` + postCommunityOf(p) + ` and c.visibility = 'private'
 	and not exists (select 1 from community_members cm where cm.community_id = c.id and cm.user_id = ` + viewer + ` and cm.status = 'active'))
 	and (` + p + `.target_type <> 'profile' or exists (select 1 from users a where a.id = ` + p + `.author_id
@@ -360,7 +360,7 @@ func (r Repo) comments(ctx context.Context, sql string, args ...any) ([]posts.Co
 }
 
 func (r Repo) Comments(ctx context.Context, viewer, postID string, after *string, limit int) ([]posts.Comment, error) {
-	return r.comments(ctx, selectComment+` where c.post_id = $2
+	return r.comments(ctx, selectComment+` where c.post_id = $2 and not `+pg.Blocked("c.author_id", "$1")+`
 		and ($3::uuid is null or c.id > $3) order by c.id limit $4`, viewer, postID, after, limit)
 }
 

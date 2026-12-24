@@ -44,14 +44,15 @@ func (r Repo) List(ctx context.Context) ([]invites.Invite, error) {
 	}
 	type signup struct {
 		invite string
-		u      core.UserRef
+		invites.Signup
 	}
 	ss, err := pg.List(ctx, r.DB, func(row pg.Row) (s signup, err error) {
-		return s, row.Scan(append([]any{&s.invite}, pg.UserDest(&s.u)...)...)
-	}, `select u.invite_id, `+pg.UserCols("u")+` from users u where u.invite_id = any($1::uuid[]) order by u.created_at`, ids)
-	byInvite := map[string][]core.UserRef{}
+		return s, row.Scan(append(append([]any{&s.invite}, pg.UserDest(&s.User)...), &s.Revoked, &s.User.Handle, &s.User.DisplayName)...)
+		// The real name last, over the one UserCols hides: the admin needs it to decide.
+	}, `select u.invite_id, `+pg.UserCols("u")+`, `+pg.Revoked("u")+`, u.handle, u.display_name from users u where u.invite_id = any($1::uuid[]) order by u.created_at`, ids)
+	byInvite := map[string][]invites.Signup{}
 	for _, s := range ss {
-		byInvite[s.invite] = append(byInvite[s.invite], s.u)
+		byInvite[s.invite] = append(byInvite[s.invite], s.Signup)
 	}
 	for i := range xs {
 		xs[i].Signups = byInvite[xs[i].ID]

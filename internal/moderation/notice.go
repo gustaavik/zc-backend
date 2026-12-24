@@ -9,22 +9,23 @@ import (
 // inform sends the DSA emails: a statement of reasons to the author when content is removed (art. 17),
 // and the decision to everyone who reported it (art. 16(5)).
 func (s *Service) inform(stype string, removed bool, author *Contact, notices []Notice) {
-	send := func(c Contact, subject, body string) {
-		if err := s.Mail.Send(c.Email, subject, body); err != nil {
-			slog.Error("moderation email failed", "err", err)
-		}
-	}
 	if removed && author != nil {
 		reasons := make([]string, len(notices))
 		for i, n := range notices {
 			reasons[i] = n.Reason
 		}
 		subject, body := s.statement(author.Locale, stype, reasons)
-		send(*author, subject, body)
+		s.send(*author, subject, body)
 	}
 	for _, n := range notices {
 		subject, body := s.decision(n.Locale, stype, removed)
-		send(n.Contact, subject, body)
+		s.send(n.Contact, subject, body)
+	}
+}
+
+func (s *Service) send(c Contact, subject, body string) {
+	if err := s.Mail.Send(c.Email, subject, body); err != nil {
+		slog.Error("moderation email failed", "err", err)
 	}
 }
 
@@ -71,6 +72,9 @@ func (s *Service) decision(locale, stype string, removed bool) (subject, body st
 		outcome := "We found that it doesn't break our terms or the law, so it stays up."
 		if removed {
 			outcome = "We found that it breaks our terms or the law and removed it."
+			if stype == "user" { // people aren't removed, but warned or suspended
+				outcome = "We found that it breaks our terms or the law and have acted on it."
+			}
 		}
 		return "Zencial: about your report", fmt.Sprintf("Thanks for reporting %s on Zencial. A moderator has reviewed it. %s\n\n%s\n",
 			kind(locale, stype), outcome, s.redress(locale))
@@ -78,7 +82,60 @@ func (s *Service) decision(locale, stype string, removed bool) (subject, body st
 	outcome := "Vi vurderede, at det ikke bryder vores vilkår eller loven, så det bliver liggende."
 	if removed {
 		outcome = "Vi vurderede, at det bryder vores vilkår eller loven, og har fjernet det."
+		if stype == "user" {
+			outcome = "Vi vurderede, at det bryder vores vilkår eller loven, og har grebet ind."
+		}
 	}
 	return "Zencial: din anmeldelse", fmt.Sprintf("Tak, fordi du anmeldte %s på Zencial. En moderator har gennemgået det. %s\n\n%s\n",
 		kind(locale, stype), outcome, s.redress(locale))
+}
+
+var reasons = map[string][2]string{ // reason → da, en
+	"name":       {"upassende navn eller brugernavn", "an inappropriate name or username"},
+	"harassment": {"chikane, trusler eller hadefuld tale", "harassment, threats or hate speech"},
+	"spam":       {"spam, svindel eller falsk profil", "spam, scams or a fake profile"},
+	"illegal":    {"ulovligt indhold eller ulovlige varer", "illegal content or goods"},
+	"other":      {"andet, der bryder vores vilkår", "something else that breaks our terms"},
+}
+
+// sanctioned is the statement of reasons (DSA art. 17) to someone who is warned or suspended, or whose content is all removed.
+func (s *Service) sanctioned(locale string, x Sanction) (subject, body string) {
+	en := locale == "en"
+	pick := func(da, eng string) string {
+		if en {
+			return eng
+		}
+		return da
+	}
+	var what string
+	switch {
+	case x.Kind == "warning":
+		subject = pick("Zencial: advarsel", "Zencial: a warning")
+		what = pick("Du får en advarsel fra Zencial. Sker det igen, kan vi lukke din adgang.",
+			"This is a warning from Zencial. If it happens again, we may suspend your account.")
+	case x.Kind == "content_removed":
+		subject = pick("Zencial: dit indhold er fjernet", "Zencial: your content was removed")
+		what = pick("Vi har fjernet dine opslag, kommentarer, annoncer og begivenheder på Zencial. En moderator vurderede, at de bryder vores vilkår eller loven.",
+			"We removed your posts, comments, listings and events on Zencial. A moderator found that they break our terms or the law.")
+	case x.Until != nil:
+		subject = pick("Zencial: din konto er suspenderet", "Zencial: your account is suspended")
+		what = fmt.Sprintf(pick("Du kan ikke logge ind på Zencial før den %s. Derefter virker din konto igen.",
+			"You can't log in to Zencial until %s. After that your account works again."), x.Until.Format(pick("02.01.2006", "2 January 2006")))
+	default:
+		subject = pick("Zencial: din adgang er lukket", "Zencial: your access was revoked")
+		what = pick("Du kan ikke længere logge ind på Zencial.", "You can no longer log in to Zencial.")
+	}
+	if x.Kind == "suspension" && x.Reason == "name" {
+		what += pick(" Din profil og dit navn er skjult.", " Your profile and name are hidden.")
+	}
+	if r, ok := reasons[x.Reason]; ok {
+		what += "\n\n" + pick("Begrundelse: "+r[0], "Reason: "+r[1]) + "."
+	}
+	if x.Note != "" {
+		what += "\n\n" + pick("Moderatoren skriver:", "The moderator writes:") + "\n" + x.Note
+	}
+	return subject, fmt.Sprintf("%s\n\n%s\n\n%s\n", what,
+		fmt.Sprintf(pick("Grundlag: Zencials vilkår, \"Ikke tilladt\" (%s/terms). Afgørelsen er truffet af et menneske, ikke automatisk.",
+			"Ground: Zencial's terms, \"Not allowed\" (%s/terms). The decision was made by a person, not automatically."), s.BaseURL),
+		s.redress(locale))
 }
