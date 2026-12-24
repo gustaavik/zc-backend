@@ -67,11 +67,11 @@ var texts = map[string]map[string]string{
 		"poll_ending": "Last chance to vote in the poll from %s", "poll_result": "The poll has ended. Most votes: %s"},
 }
 
-// Push sends to every device of an offline user, in their language. Expired subscriptions are removed.
+// Push sends to the user's phones, and to their browsers when they are offline, in their language.
+// Phones always get it: a tab open on a computer says nothing about the phone, and the app mutes itself while open.
+// Expired subscriptions are removed.
 func (s *Service) Push(ctx context.Context, userID, kind, actorName, url string) {
-	if s.Presence != nil && s.Presence.Online(userID) {
-		return
-	}
+	online := s.Presence != nil && s.Presence.Online(userID)
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	locale, err := s.Repo.Locale(ctx, userID)
@@ -88,6 +88,9 @@ func (s *Service) Push(ctx context.Context, userID, kind, actorName, url string)
 		return
 	}
 	for _, sub := range subs {
+		if online && !IsExpo(sub.Endpoint) {
+			continue
+		}
 		gone, err := s.Sender.Send(ctx, sub, n)
 		if err != nil {
 			slog.Warn("push failed", "err", err)

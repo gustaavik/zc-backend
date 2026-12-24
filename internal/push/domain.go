@@ -1,4 +1,4 @@
-// Package push sends Web Push notifications to users who are not online.
+// Package push sends notifications to phones, and to browsers of users who are not online.
 package push
 
 import "context"
@@ -13,7 +13,7 @@ type Repository interface {
 	Locale(ctx context.Context, user string) (string, error)
 }
 
-// Presence says whether the user has the app open, in which case live delivery is enough.
+// Presence says whether the user has Zencial open somewhere, in which case browsers need no push.
 type Presence interface {
 	Online(userID string) bool
 }
