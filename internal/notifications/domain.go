@@ -30,7 +30,7 @@ type Live interface {
 	Notification(userID, kind string)
 }
 
-// Pusher delivers an offline notification (Web Push).
+// Pusher delivers a notification to the user's devices (Web Push and the native app).
 type Pusher interface {
 	Push(ctx context.Context, userID, kind, actorName, url string)
 }
