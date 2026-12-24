@@ -54,4 +54,20 @@ func TestReactionNotifiesOnce(t *testing.T) {
 			t.Errorf("comment: %v", err)
 		}
 	}
+
+	// Withdrawing and inviting again doesn't notify again either; a community invite opens the community.
+	var community string
+	slug := "nc-" + sfx
+	must(pool.QueryRow(ctx, `insert into communities (slug, name, owner_id) values ($1, 'C', $2) returning id`, slug, actor).Scan(&community))
+	if _, url, err := r.Insert(ctx, user, actor, "community_invite", "community", community); err != nil || url != "/c/"+slug {
+		t.Errorf("community invite: %q, %v", url, err)
+	}
+	if _, _, err := r.Insert(ctx, user, actor, "community_invite", "community", community); !errors.Is(err, core.ErrNotFound) {
+		t.Errorf("second community invite: %v", err)
+	}
+	ns, err := r.List(ctx, user, core.Page{Limit: 1})
+	must(err)
+	if len(ns) != 1 || ns[0].Slug == nil || *ns[0].Slug != slug {
+		t.Errorf("listed %+v, want slug %s", ns, slug)
+	}
 }

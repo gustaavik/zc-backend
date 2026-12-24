@@ -44,14 +44,14 @@ func TestInviteOnlyEvent(t *testing.T) {
 	db := pg.New(pool)
 	sfx := fmt.Sprint(time.Now().UnixNano() % 1e9)
 	ids := map[string]string{}
-	for _, n := range []string{"host", "guest", "stranger"} {
+	for _, n := range []string{"host", "guest", "stranger", "pal"} {
 		var id string
 		must(pool.QueryRow(ctx, `insert into users (email, handle, display_name) values ($1, $2, 'X') returning id`,
 			n+sfx+"@t.dk", n[:3]+"_"+sfx).Scan(&id))
 		ids[n] = id
 	}
 	t.Cleanup(func() {
-		pool.Exec(ctx, `delete from users where id in ($1, $2, $3)`, ids["host"], ids["guest"], ids["stranger"])
+		pool.Exec(ctx, `delete from users where id in ($1, $2, $3, $4)`, ids["host"], ids["guest"], ids["stranger"], ids["pal"])
 	})
 	_, err = pool.Exec(ctx, `insert into friendships (requester_id, addressee_id, status) values ($1, $2, 'accepted')`, ids["host"], ids["guest"])
 	must(err)
@@ -136,6 +136,22 @@ func TestInviteOnlyEvent(t *testing.T) {
 	if got := fmt.Sprint(seen(ids["stranger"])); got != all {
 		t.Errorf("public: stranger sees %s", got)
 	}
+	// Anyone who sees a public event invites their own friends, but only the host sees all invites and removes them.
+	_, err = svc.Invite(ctx, ids["host"], e.ID, []string{ids["guest"]})
+	must(err)
+	_, err = pool.Exec(ctx, `insert into friendships (requester_id, addressee_id, status) values ($1, $2, 'accepted')`, ids["pal"], ids["stranger"])
+	must(err)
+	mine, err := svc.Invite(ctx, ids["stranger"], e.ID, []string{ids["pal"], ids["guest"], ids["host"]})
+	must(err)
+	if len(mine) != 1 || mine[0].ID != ids["pal"] {
+		t.Errorf("non-host sees invites %v, want only their own", mine)
+	}
+	if every, err := svc.Invites(ctx, ids["host"], e.ID); err != nil || len(every) != 2 {
+		t.Errorf("host sees invites %v, %v", every, err)
+	}
+	if err := svc.Uninvite(ctx, ids["stranger"], e.ID, ids["pal"]); !errors.Is(err, core.ErrForbidden) {
+		t.Errorf("non-host uninvited: %v", err)
+	}
 	// The edit form sends both times, so no end time there removes it; other edits leave it alone.
 	end := start.Add(time.Hour)
 	_, err = svc.Update(ctx, ids["host"], e.ID, events.Fields{StartsAt: &start, EndsAt: &end})
@@ -176,5 +192,17 @@ func TestInviteOnlyEvent(t *testing.T) {
 	}
 	if _, err := svc.Get(ctx, ids["guest"], ce.ID); !errors.Is(err, core.ErrNotFound) {
 		t.Errorf("friend outside the community: %v", err)
+	}
+
+	// A public event in a community: its members invite each other, outsiders don't.
+	_, err = pool.Exec(ctx, `update communities set visibility = 'public' where id = $1`, community)
+	must(err)
+	_, err = svc.Update(ctx, ids["host"], ce.ID, events.Fields{Visibility: &pub})
+	must(err)
+	if _, err := svc.Invite(ctx, ids["stranger"], ce.ID, []string{ids["pal"]}); err != nil {
+		t.Errorf("member invites: %v", err)
+	}
+	if _, err := svc.Invite(ctx, ids["pal"], ce.ID, []string{ids["stranger"]}); !errors.Is(err, core.ErrForbidden) {
+		t.Errorf("outsider invites to a community event: %v", err)
 	}
 }

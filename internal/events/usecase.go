@@ -125,25 +125,35 @@ func (s *Service) mustHost(ctx context.Context, user, id string) error {
 	return nil
 }
 
-// Invite is for the host. It reaches the community's members for a community event, else the host's
-// friends, so invitees can always open the event. Each new invitee is notified.
-func (s *Service) Invite(ctx context.Context, host, id string, users []string) ([]core.UserRef, error) {
+// mustInvite returns ErrForbidden unless user may invite to event id.
+func (s *Service) mustInvite(ctx context.Context, user, id string) error {
+	e, err := s.Repo.Get(ctx, user, id)
+	if err == nil && !e.CanInvite {
+		err = core.ErrForbidden
+	}
+	return err
+}
+
+// Invite reaches the community's members for a community event, else the user's friends, so invitees
+// can always open the event. Each new invitee is notified.
+func (s *Service) Invite(ctx context.Context, user, id string, users []string) ([]core.UserRef, error) {
 	if len(users) == 0 || len(users) > maxInvites {
 		return nil, core.Invalid("invite_count")
 	}
-	if err := s.mustHost(ctx, host, id); err != nil {
+	if err := s.mustInvite(ctx, user, id); err != nil {
 		return nil, err
 	}
-	added, err := s.Repo.Invite(ctx, id, host, users)
+	added, err := s.Repo.Invite(ctx, id, user, users)
 	if err != nil {
 		return nil, err
 	}
 	for _, u := range added {
-		s.Notify.Notify(ctx, u, host, "event_invite", "event", id)
+		s.Notify.Notify(ctx, u, user, "event_invite", "event", id)
 	}
-	return s.Repo.Invites(ctx, id)
+	return s.Repo.Invites(ctx, user, id)
 }
 
+// Uninvite is for the host only: it also takes away the user's RSVP.
 func (s *Service) Uninvite(ctx context.Context, host, id, user string) error {
 	if err := s.mustHost(ctx, host, id); err != nil {
 		return err
@@ -154,10 +164,10 @@ func (s *Service) Uninvite(ctx context.Context, host, id, user string) error {
 	return s.Repo.Uninvite(ctx, id, user)
 }
 
-// Invites lists who is invited; only the host sees it.
-func (s *Service) Invites(ctx context.Context, host, id string) ([]core.UserRef, error) {
-	if err := s.mustHost(ctx, host, id); err != nil {
+// Invites lists who is invited: everyone for the host, for others only those they invited themselves.
+func (s *Service) Invites(ctx context.Context, user, id string) ([]core.UserRef, error) {
+	if err := s.mustInvite(ctx, user, id); err != nil {
 		return nil, err
 	}
-	return s.Repo.Invites(ctx, id)
+	return s.Repo.Invites(ctx, user, id)
 }

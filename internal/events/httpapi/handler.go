@@ -156,12 +156,13 @@ type event struct {
 	Interested  int               `json:"interested"`
 	MyRSVP      *string           `json:"my_rsvp"`
 	Visibility  string            `json:"visibility"`
+	CanInvite   bool              `json:"can_invite"`
 }
 
 func eventOf(e events.Event) event {
 	j := event{ID: e.ID, Title: e.Title, Description: e.Description, Location: e.Location, StartsAt: e.StartsAt, EndsAt: e.EndsAt,
 		CoverID: e.CoverID, Host: httpx.UserOf(e.Host), Going: e.Going, Interested: e.Interested, MyRSVP: e.MyRSVP,
-		Visibility: e.Visibility}
+		Visibility: e.Visibility, CanInvite: e.CanInvite}
 	if e.Community != nil {
 		j.Community = map[string]string{"slug": e.Community.Slug, "name": e.Community.Name}
 	}
