@@ -36,6 +36,7 @@ var documents = map[string]string{
 	"orders.json": `select coalesce(json_agg(x), '[]') from (select o.id, o.title, o.amount_minor, o.shipping_minor, o.currency, o.status, o.created_at, case when o.buyer_id = $1 then 'buyer' else 'seller' end as role,
 		(select json_agg(json_build_object('status', e.status, 'at', e.created_at) order by e.id) from order_events e where e.order_id = o.id) as history
 		from order_state o where $1 in (o.buyer_id, o.seller_id)) x`,
+	"community_invites.json": `select coalesce(json_agg(x), '[]') from (select c.slug, c.name, i.invited_by = $1 as sent, i.created_at as invited_at from community_invites i join communities c on c.id = i.community_id where $1 in (i.user_id, i.invited_by)) x`,
 	"address.json":           `select coalesce(json_agg(x), '[]') from (select name, line1, line2, postal_code, city, country, phone, updated_at from addresses where user_id = $1) x`,
 	"order_addresses.json":   `select coalesce(json_agg(x), '[]') from (select order_id, role, name, line1, line2, postal_code, city, country, phone from order_addresses where user_id = $1) x`,
 	"membership.json":        `select coalesce(json_agg(x), '[]') from (select customer_id, subscription_id, status, billing, started_at, period_end, cancels, created_at from memberships where user_id = $1) x`,

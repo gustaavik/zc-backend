@@ -18,6 +18,8 @@ type Event struct {
 	Community                        *CommunityRef
 	Going, Interested                int
 	MyRSVP                           *string
+	// CanInvite: the host always; to a public event also anyone else, or the members if it's in a community.
+	CanInvite bool
 }
 
 type CommunityRef struct{ Slug, Name string }
@@ -57,10 +59,11 @@ type Repository interface {
 	SetRSVP(ctx context.Context, id, user, status string) error
 	ClearRSVP(ctx context.Context, id, user string) error
 	Attendees(ctx context.Context, viewer, id string) ([]Attendee, error)
-	// Invite adds the community's active members (community events) or the host's friends among users,
+	// Invite adds the community's active members (community events) or by's friends among users,
 	// and returns those newly invited.
-	Invite(ctx context.Context, id, host string, users []string) ([]string, error)
+	Invite(ctx context.Context, id, by string, users []string) ([]string, error)
 	// Uninvite also clears the user's RSVP.
 	Uninvite(ctx context.Context, id, user string) error
-	Invites(ctx context.Context, id string) ([]core.UserRef, error)
+	// Invites are all of them for the host, and viewer's own for others.
+	Invites(ctx context.Context, viewer, id string) ([]core.UserRef, error)
 }

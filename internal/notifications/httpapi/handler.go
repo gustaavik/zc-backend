@@ -27,6 +27,7 @@ type notification struct {
 	Read        bool        `json:"read"`
 	Actor       *httpx.User `json:"actor"`
 	Winner      *string     `json:"winner"`
+	Slug        *string     `json:"slug"`
 }
 
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) error {
@@ -35,7 +36,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	return httpx.OK(w, httpx.Map(ns, func(n notifications.Notification) notification {
-		return notification{n.ID, n.Kind, n.SubjectType, n.SubjectID, n.CreatedAt, n.Read, httpx.UserOrNil(n.Actor), n.Winner}
+		return notification{n.ID, n.Kind, n.SubjectType, n.SubjectID, n.CreatedAt, n.Read, httpx.UserOrNil(n.Actor), n.Winner, n.Slug}
 	}))
 }
 

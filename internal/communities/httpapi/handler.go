@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"golang.org/x/time/rate"
 
 	"zencial/internal/communities"
 	"zencial/internal/platform/httpx"
@@ -23,6 +24,9 @@ func (h *Handler) Routes(r chi.Router) {
 	r.Get("/communities/{slug}/members", httpx.Handler(h.members).ServeHTTP)
 	r.Put("/communities/{slug}/members/{user}", httpx.Handler(h.setMember).ServeHTTP)
 	r.Delete("/communities/{slug}/members/{user}", httpx.Handler(h.kick).ServeHTTP)
+	r.Get("/communities/{slug}/invites", httpx.Handler(h.candidates).ServeHTTP)
+	r.With(httpx.Limit(rate.Every(30*time.Second), 10, httpx.Me)).Post("/communities/{slug}/invites", httpx.Handler(h.invite).ServeHTTP)
+	r.Delete("/communities/{slug}/invites/{user}", httpx.Handler(h.uninvite).ServeHTTP)
 }
 
 type input struct {
@@ -118,6 +122,40 @@ func (h *Handler) kick(w http.ResponseWriter, r *http.Request) error {
 	return httpx.NoContent(w)
 }
 
+func candidatesOf(w http.ResponseWriter, cs []communities.Candidate, err error) error {
+	if err != nil {
+		return err
+	}
+	type candidate struct {
+		User    httpx.User `json:"user"`
+		Invited bool       `json:"invited"`
+	}
+	return httpx.OK(w, httpx.Map(cs, func(c communities.Candidate) candidate { return candidate{httpx.UserOf(c.User), c.Invited} }))
+}
+
+func (h *Handler) candidates(w http.ResponseWriter, r *http.Request) error {
+	cs, err := h.Svc.Candidates(r.Context(), httpx.Me(r), chi.URLParam(r, "slug"))
+	return candidatesOf(w, cs, err)
+}
+
+func (h *Handler) invite(w http.ResponseWriter, r *http.Request) error {
+	var in struct {
+		UserIDs []string `json:"user_ids"`
+	}
+	if err := httpx.Decode(w, r, &in); err != nil {
+		return err
+	}
+	cs, err := h.Svc.Invite(r.Context(), httpx.Me(r), chi.URLParam(r, "slug"), in.UserIDs)
+	return candidatesOf(w, cs, err)
+}
+
+func (h *Handler) uninvite(w http.ResponseWriter, r *http.Request) error {
+	if err := h.Svc.Uninvite(r.Context(), httpx.Me(r), chi.URLParam(r, "slug"), chi.URLParam(r, "user")); err != nil {
+		return err
+	}
+	return httpx.NoContent(w)
+}
+
 type Community struct {
 	ID             string    `json:"id"`
 	Slug           string    `json:"slug"`
@@ -131,9 +169,11 @@ type Community struct {
 	MyRole         *string   `json:"my_role"`
 	SupportersOnly bool      `json:"supporters_only"`
 	CanJoin        bool      `json:"can_join"`
+	Invited        bool      `json:"invited"`
+	CanInvite      bool      `json:"can_invite"`
 }
 
 func CommunityOf(c communities.Community) Community {
 	return Community{c.ID, c.Slug, c.Name, c.Description, c.Visibility, c.AvatarID, c.CoverID, c.CreatedAt, c.MemberCount, c.MyRole,
-		c.SupportersOnly(), c.CanJoin()}
+		c.SupportersOnly(), c.CanJoin(), c.Invited, c.CanInvite()}
 }

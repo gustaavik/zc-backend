@@ -254,7 +254,7 @@ func run() error {
 			(&posthttp.Handler{Svc: postSvc}).Routes(r)
 			(&musichttp.Handler{Svc: &music.Service{Catalog: deezer.Client{}}}).Routes(r)
 			(&friendhttp.Handler{Svc: &friends.Service{Repo: friendpg.Repo{DB: db}, Notify: notify}}).Routes(r)
-			(&communityhttp.Handler{Svc: &communities.Service{Repo: communityRepo}}).Routes(r)
+			(&communityhttp.Handler{Svc: &communities.Service{Repo: communityRepo, Notify: notify}}).Routes(r)
 			(&eventhttp.Handler{Svc: &events.Service{Repo: eventRepo, Notify: notify}}).Routes(r)
 			market.Routes(r)
 			(&messagehttp.Handler{Svc: &messages.Service{Repo: messagepg.Repo{DB: db}, Live: messagehttp.Live{Hub: hub}, Push: pushSvc}}).Routes(r)

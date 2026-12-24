@@ -8,7 +8,12 @@ import (
 	"zencial/internal/core"
 )
 
-type Service struct{ Repo Repository }
+type Service struct {
+	Repo   Repository
+	Notify core.Notifier
+}
+
+const maxInvites = 50
 
 var slugRe = regexp.MustCompile(`^[a-z0-9-]{3,40}$`)
 
@@ -148,4 +153,49 @@ func (s *Service) Kick(ctx context.Context, user, slug, member string) error {
 		return err
 	}
 	return s.Repo.Kick(ctx, id, member, role)
+}
+
+// inviter returns the community id when user may invite to it.
+func (s *Service) inviter(ctx context.Context, user, slug string) (string, error) {
+	c, err := s.Repo.Get(ctx, user, slug)
+	if err == nil && !c.CanInvite() {
+		err = core.ErrForbidden
+	}
+	return c.ID, err
+}
+
+func (s *Service) Candidates(ctx context.Context, user, slug string) ([]Candidate, error) {
+	id, err := s.inviter(ctx, user, slug)
+	if err != nil {
+		return nil, err
+	}
+	return s.Repo.Candidates(ctx, id, user)
+}
+
+// Invite reaches the user's friends. Each new invitee is notified.
+func (s *Service) Invite(ctx context.Context, user, slug string, users []string) ([]Candidate, error) {
+	if len(users) == 0 || len(users) > maxInvites {
+		return nil, core.Invalid("invite_count")
+	}
+	id, err := s.inviter(ctx, user, slug)
+	if err != nil {
+		return nil, err
+	}
+	added, err := s.Repo.Invite(ctx, id, user, users)
+	if err != nil {
+		return nil, err
+	}
+	for _, u := range added {
+		s.Notify.Notify(ctx, u, user, "community_invite", "community", id)
+	}
+	return s.Repo.Candidates(ctx, id, user)
+}
+
+// Uninvite is open to anyone for their own invites, also after losing the right to send new ones.
+func (s *Service) Uninvite(ctx context.Context, user, slug, invitee string) error {
+	id, _, err := s.Repo.Role(ctx, user, slug)
+	if err != nil {
+		return err
+	}
+	return s.Repo.Uninvite(ctx, id, user, invitee)
 }

@@ -15,15 +15,21 @@ var _ communities.Repository = Repo{}
 
 func (r Repo) IsAdmin(ctx context.Context, user string) (bool, error) { return r.DB.IsAdmin(ctx, user) }
 
+// invited is true when user $1 has an invite to community c from someone who moderates it now. A member's invite
+// from when the community was public, or a former moderator's, doesn't skip approval.
+const invited = `exists (select 1 from community_invites i join community_members b on b.community_id = i.community_id
+	and b.user_id = i.invited_by and b.status = 'active' and b.role in ('owner', 'moderator')
+	where i.community_id = c.id and i.user_id = $1)`
+
 const cols = `c.id, c.slug, c.name, c.description, c.visibility, c.avatar_id, c.cover_id, c.created_at,
 	(select count(*) from community_members m where m.community_id = c.id and m.status = 'active'),
 	(select case when m.status = 'pending' then 'pending' else m.role end from community_members m
 		where m.community_id = c.id and m.user_id = $1),
-	exists (select 1 from users v where v.id = $1 and v.supporter_until > now())`
+	exists (select 1 from users v where v.id = $1 and v.supporter_until > now()), ` + invited
 
 func scan(r pg.Row) (c communities.Community, err error) {
 	return c, r.Scan(&c.ID, &c.Slug, &c.Name, &c.Description, &c.Visibility, &c.AvatarID, &c.CoverID, &c.CreatedAt,
-		&c.MemberCount, &c.MyRole, &c.ViewerSupports)
+		&c.MemberCount, &c.MyRole, &c.ViewerSupports, &c.Invited)
 }
 
 func (r Repo) List(ctx context.Context, viewer string, q communities.ListQuery) ([]communities.Community, error) {
@@ -84,10 +90,18 @@ func (r Repo) Update(ctx context.Context, id, by string, f communities.Fields) e
 }
 
 func (r Repo) Join(ctx context.Context, user, slug string) error {
-	_, err := r.DB.Exec(ctx, `insert into community_members (community_id, user_id, status)
-		select c.id, $1, case when c.visibility = 'public' or c.slug = $3 then 'active' else 'pending' end from communities c where c.slug = $2
-		on conflict do nothing`, user, slug, core.SupporterCommunity)
-	return err
+	return r.DB.Tx(ctx, func(tx pg.DB) error {
+		if _, err := tx.Exec(ctx, `insert into community_members (community_id, user_id, status)
+			select c.id, $1, case when c.visibility = 'public' or c.slug = $3 or `+invited+` then 'active' else 'pending' end
+			from communities c where c.slug = $2
+			on conflict do nothing`, user, slug, core.SupporterCommunity); err != nil {
+			return err
+		}
+		// Used up, so someone kicked later can't walk back in.
+		_, err := tx.Exec(ctx, `delete from community_invites where user_id = $1
+			and community_id = (select id from communities where slug = $2)`, user, slug)
+		return err
+	})
 }
 
 func (r Repo) Leave(ctx context.Context, id, user string) error {
@@ -112,5 +126,28 @@ func (r Repo) SetMember(ctx context.Context, id, user, role, byRole string) erro
 func (r Repo) Kick(ctx context.Context, id, user, byRole string) error {
 	_, err := r.DB.Exec(ctx, `delete from community_members where community_id = $1 and user_id = $2
 		and role <> 'owner' and (role = 'member' or $3 = 'owner')`, id, user, byRole)
+	return err
+}
+
+// candidate is true when u (users aliased u) is a friend of $2 with no membership of, or request to, community $1.
+var candidate = pg.Friends("$2", "u.id") + ` and not exists (select 1 from community_members m where m.community_id = $1 and m.user_id = u.id)`
+
+func (r Repo) Candidates(ctx context.Context, id, by string) ([]communities.Candidate, error) {
+	return pg.List(ctx, r.DB, func(row pg.Row) (c communities.Candidate, err error) {
+		return c, row.Scan(append(pg.UserDest(&c.User), &c.Invited)...)
+	}, `select `+pg.UserCols("u")+`,
+		exists (select 1 from community_invites i where i.community_id = $1 and i.user_id = u.id and i.invited_by = $2)
+		from users u where `+candidate+` order by u.display_name`, id, by)
+}
+
+func (r Repo) Invite(ctx context.Context, id, by string, users []string) ([]string, error) {
+	return pg.List(ctx, r.DB, func(row pg.Row) (u string, err error) { return u, row.Scan(&u) },
+		`insert into community_invites (community_id, user_id, invited_by)
+		select $1, u.id, $2 from users u where u.id = any($3::uuid[]) and `+candidate+`
+		on conflict do nothing returning user_id`, id, by, users)
+}
+
+func (r Repo) Uninvite(ctx context.Context, id, by, user string) error {
+	_, err := r.DB.Exec(ctx, `delete from community_invites where community_id = $1 and invited_by = $2 and user_id = $3`, id, by, user)
 	return err
 }

@@ -17,13 +17,15 @@ var selectEvent = `select e.id, e.title, e.description, e.location, e.starts_at,
 	c.slug, c.name,
 	(select count(*) from event_rsvps r where r.event_id = e.id and r.status = 'going'),
 	(select count(*) from event_rsvps r where r.event_id = e.id and r.status = 'interested'),
-	(select status from event_rsvps r where r.event_id = e.id and r.user_id = $1)
+	(select status from event_rsvps r where r.event_id = e.id and r.user_id = $1),
+	e.host_id = $1 or (e.visibility = 'public' and (e.community_id is null or exists (select 1 from community_members m
+		where m.community_id = e.community_id and m.user_id = $1 and m.status = 'active')))
 	from events e join users u on u.id = e.host_id left join communities c on c.id = e.community_id`
 
 func scan(r pg.Row) (e events.Event, err error) {
 	var slug, name *string
 	dest := append([]any{&e.ID, &e.Title, &e.Description, &e.Location, &e.StartsAt, &e.EndsAt, &e.CoverID, &e.Visibility}, pg.UserDest(&e.Host)...)
-	if err = r.Scan(append(dest, &slug, &name, &e.Going, &e.Interested, &e.MyRSVP)...); err == nil && slug != nil {
+	if err = r.Scan(append(dest, &slug, &name, &e.Going, &e.Interested, &e.MyRSVP, &e.CanInvite)...); err == nil && slug != nil {
 		e.Community = &events.CommunityRef{Slug: *slug, Name: *name}
 	}
 	return
@@ -102,15 +104,15 @@ func (r Repo) Update(ctx context.Context, id, host string, f events.Fields) erro
 }
 
 // Invite adds those among users who may be invited (the community's active members for a community
-// event, else the host's friends); it returns those newly invited.
-func (r Repo) Invite(ctx context.Context, id, host string, users []string) ([]string, error) {
+// event, else by's friends); it returns those newly invited.
+func (r Repo) Invite(ctx context.Context, id, by string, users []string) ([]string, error) {
 	return pg.List(ctx, r.DB, func(row pg.Row) (u string, err error) { return u, row.Scan(&u) },
 		`insert into event_invites (event_id, user_id, invited_by)
 		select $1, u, $2 from unnest($3::uuid[]) u join events e on e.id = $1
-		where u <> $2 and not `+pg.Blocked("u", "$2")+` and case when e.community_id is null
+		where u not in ($2, e.host_id) and not `+pg.Blocked("u", "$2")+` and not `+pg.Blocked("u", "e.host_id")+` and case when e.community_id is null
 			then `+pg.Friends("$2", "u")+`
 			else exists (select 1 from community_members cm where cm.community_id = e.community_id and cm.user_id = u and cm.status = 'active') end
-		on conflict do nothing returning user_id`, id, host, users)
+		on conflict do nothing returning user_id`, id, by, users)
 }
 
 // Uninvite removes the invite and the user's RSVP, so they lose access to an invite-only event.
@@ -124,10 +126,10 @@ func (r Repo) Uninvite(ctx context.Context, id, user string) error {
 	})
 }
 
-func (r Repo) Invites(ctx context.Context, id string) ([]core.UserRef, error) {
+func (r Repo) Invites(ctx context.Context, viewer, id string) ([]core.UserRef, error) {
 	return pg.List(ctx, r.DB, func(row pg.Row) (u core.UserRef, err error) { return u, row.Scan(pg.UserDest(&u)...) },
-		`select `+pg.UserCols("u")+` from event_invites i join users u on u.id = i.user_id
-		where i.event_id = $1 order by i.created_at`, id)
+		`select `+pg.UserCols("u")+` from event_invites i join users u on u.id = i.user_id join events e on e.id = i.event_id
+		where i.event_id = $1 and $2 in (e.host_id, i.invited_by) order by i.created_at`, id, viewer)
 }
 
 func (r Repo) Delete(ctx context.Context, id string) error {
