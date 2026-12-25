@@ -1,6 +1,8 @@
 package ffmpeg
 
 import (
+	"bytes"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -26,6 +28,70 @@ func TestHEICBecomesOneUprightPicture(t *testing.T) {
 		p, err = Transcoder{}.Probe(t.Context(), out)
 		if err != nil || p.Width != want[0] || p.Height != want[1] {
 			t.Errorf("%s: became %dx%d, %v", name, p.Width, p.Height, err)
+		}
+	}
+}
+
+// clip makes a one second test video; args come after the inputs.
+func clip(t *testing.T, size, name string, args ...string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	args = append(append([]string{"-v", "error", "-f", "lavfi", "-i", "testsrc=d=1:r=30:s=" + size, "-f", "lavfi", "-i", "sine=d=1",
+		"-metadata", "location=+55.6761+012.5683/", "-pix_fmt", "yuv420p", "-c:a", "aac"}, args...), path)
+	if out, err := exec.Command("ffmpeg", args...).CombinedOutput(); err != nil {
+		t.Skipf("ffmpeg can't make the test video: %v: %s", err, out)
+	}
+	return path
+}
+
+func videoHash(t *testing.T, path string) string {
+	t.Helper()
+	out, err := exec.Command("ffmpeg", "-v", "error", "-i", path, "-map", "0:v:0", "-c", "copy", "-bsf:v", "h264_mp4toannexb",
+		"-f", "md5", "-").Output()
+	if err != nil {
+		return "" // not H.264
+	}
+	return string(out)
+}
+
+func TestOnlyFinishedVideosAreCopied(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("needs ffmpeg")
+	}
+	// Turning a finished video on its side only sets a flag, as phones do.
+	upright := clip(t, "1280x720", "in.mp4", "-c:v", "libx264")
+	turned := filepath.Join(t.TempDir(), "turned.mp4")
+	if out, err := exec.Command("ffmpeg", "-v", "error", "-display_rotation", "90", "-i", upright, "-c", "copy", turned).CombinedOutput(); err != nil {
+		t.Skipf("ffmpeg can't rotate: %v: %s", err, out)
+	}
+	for name, c := range map[string]struct {
+		in     string
+		copied bool
+		w, h   int
+	}{
+		"finished":     {upright, true, 1280, 720},
+		"finished mov": {clip(t, "720x1280", "in.mov", "-c:v", "libx264"), true, 720, 1280},
+		"full range":   {clip(t, "640x360", "in.mp4", "-c:v", "libx264", "-vf", "scale=out_range=pc", "-pix_fmt", "yuvj420p"), true, 640, 360},
+		"rotated":      {turned, true, 720, 1280},
+		"too large":    {clip(t, "1920x1080", "in.mp4", "-c:v", "libx264"), false, 1280, 720},
+		"HEVC":         {clip(t, "1280x720", "in.mp4", "-c:v", "libx265"), false, 1280, 720},
+		"other audio":  {clip(t, "1280x720", "in.mp4", "-c:v", "libx264", "-c:a", "libmp3lame"), false, 1280, 720},
+		"too fast":     {clip(t, "640x360", "in.mp4", "-c:v", "libx264", "-r", "120"), false, 640, 360},
+		"high bitrate": {clip(t, "1280x720", "in.mp4", "-c:v", "libx264", "-qp", "0", "-vf", "noise=alls=40:allf=t"), false, 1280, 720},
+	} {
+		out := filepath.Join(t.TempDir(), "out.mp4")
+		if err := (Transcoder{}).ToMP4(t.Context(), c.in, out); err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if copied := videoHash(t, c.in) == videoHash(t, out); copied != c.copied {
+			t.Errorf("%s: copied %v, want %v", name, copied, c.copied)
+		}
+		if p, err := (Transcoder{}).Probe(t.Context(), out); err != nil || p.Width != c.w || p.Height != c.h {
+			t.Errorf("%s: %dx%d, %v", name, p.Width, p.Height, err)
+		}
+		if b, _ := os.ReadFile(out); bytes.Contains(b, []byte("+55.6761")) {
+			t.Errorf("%s: still says where it was filmed", name)
 		}
 	}
 }
