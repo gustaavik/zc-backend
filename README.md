@@ -13,7 +13,7 @@ docker compose up -d          # Postgres 18, RustFS (S3 :9000, console :9001), M
 go run ./cmd/api              # migrates the database on start
 ```
 
-Needs `ffmpeg`/`ffprobe` on PATH (the Docker image ships them). Every setting has a local default; see `.env.example`.
+Needs `ffmpeg`/`ffprobe` (8.1+ for iPhone HEIC photos) on PATH (the Docker image ships them). Every setting has a local default; see `.env.example`.
 Run the frontend from `../frontend` with `bun run dev`; Vite proxies `/api` here.
 
 Tests: `go test ./...`. The Stripe webhook test also needs `TEST_DATABASE_URL=postgres://zencial:zencial@localhost:5432/zencial`.
