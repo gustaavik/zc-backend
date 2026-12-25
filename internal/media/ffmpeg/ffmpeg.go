@@ -4,7 +4,9 @@ package ffmpeg
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -42,11 +44,12 @@ func run(ctx context.Context, name string, args ...string) (string, error) {
 // A HEIC lists the whole picture and its 512px tiles: the largest size counts, or the pixel limit is bypassed.
 func (Transcoder) Probe(ctx context.Context, path string) (media.Probe, error) {
 	out, err := run(ctx, "ffprobe", append([]string{"-v", "error", "-select_streams", "v:0",
-		"-show_entries", "stream_group_component=width,height:stream=width,height:format=duration", "-of", "default=nw=1"}, safe(videoFormats+","+imageFormats, path)...)...)
+		"-show_entries", "stream_group_component=width,height:stream=width,height:stream_side_data=rotation:format=duration", "-of", "default=nw=1"}, safe(videoFormats+","+imageFormats, path)...)...)
 	if err != nil {
 		return media.Probe{}, err
 	}
 	var p media.Probe
+	sideways := false
 	for line := range strings.SplitSeq(out, "\n") {
 		k, v, _ := strings.Cut(line, "=")
 		switch k {
@@ -56,12 +59,18 @@ func (Transcoder) Probe(ctx context.Context, path string) (media.Probe, error) {
 		case "height":
 			n, _ := strconv.Atoi(v)
 			p.Height = max(p.Height, n)
+		case "rotation":
+			r, _ := strconv.Atoi(v)
+			sideways = r%180 != 0
 		case "duration":
 			p.Duration, _ = strconv.ParseFloat(v, 64)
 		}
 	}
 	if p.Width == 0 || p.Height == 0 {
 		return p, fmt.Errorf("no video stream")
+	}
+	if sideways {
+		p.Width, p.Height = p.Height, p.Width
 	}
 	return p, nil
 }
@@ -101,8 +110,61 @@ func frameCap(animated bool) string {
 	return "1"
 }
 
-// ToMP4 transcodes to H.264/AAC with the long side at most 1280px, ready for streaming.
+// streamable reports whether a video already is what ToMP4 makes, which our own clients see to before uploading.
+func streamable(ctx context.Context, path string) bool {
+	out, err := run(ctx, "ffprobe", append([]string{"-v", "error", "-show_entries",
+		"stream=codec_type,codec_name,pix_fmt,width,height,avg_frame_rate:format=bit_rate", "-of", "json"}, safe(videoFormats, path)...)...)
+	var f struct {
+		Streams []struct {
+			Type   string `json:"codec_type"`
+			Codec  string `json:"codec_name"`
+			PixFmt string `json:"pix_fmt"`
+			Rate   string `json:"avg_frame_rate"`
+			Width  int    `json:"width"`
+			Height int    `json:"height"`
+		} `json:"streams"`
+		Format struct {
+			BitRate string `json:"bit_rate"`
+		} `json:"format"`
+	}
+	if err != nil || json.Unmarshal([]byte(out), &f) != nil {
+		return false
+	}
+	// Unknown (0) means transcode.
+	if bits, _ := strconv.Atoi(f.Format.BitRate); bits <= 0 || bits > 5_000_000 {
+		return false
+	}
+	video := false
+	for _, s := range f.Streams {
+		switch s.Type {
+		case "video":
+			var num, den int // 61 below, since phones' 60 fps is often a little more
+			fmt.Sscanf(s.Rate, "%d/%d", &num, &den)
+			// yuvj420p is the same with full-range colours: what browsers and many phones make.
+			if s.Codec != "h264" || (s.PixFmt != "yuv420p" && s.PixFmt != "yuvj420p") || max(s.Width, s.Height) > 1280 || num <= 0 || num > 61*den {
+				return false
+			}
+			video = true
+		case "audio":
+			if s.Codec != "aac" {
+				return false
+			}
+		}
+	}
+	return video
+}
+
+// ToMP4 makes H.264/AAC with the long side at most 1280px, ready for streaming.
+// A video that already is only gets repackaged, which costs almost no CPU.
 func (Transcoder) ToMP4(ctx context.Context, in, out string) error {
+	if streamable(ctx, in) {
+		_, err := run(ctx, "ffmpeg", append(append([]string{"-v", "error", "-y"}, safe(videoFormats, in)...),
+			"-map", "0:v:0", "-map", "0:a:0?", "-c", "copy", "-movflags", "+faststart", "-map_metadata", "-1", "-map_chapters", "-1", out)...)
+		if err == nil {
+			return nil
+		}
+		slog.Warn("video repackaging failed, transcoding", "err", err)
+	}
 	_, err := run(ctx, "ffmpeg", append(append([]string{"-v", "error", "-y"}, safe(videoFormats, in)...),
 		"-vf", "scale='if(gt(iw,ih),min(1280,iw),-2)':'if(gt(iw,ih),-2,min(1280,ih))'",
 		"-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p",
