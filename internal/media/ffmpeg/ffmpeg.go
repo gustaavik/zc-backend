@@ -20,7 +20,7 @@ var _ media.Transcoder = Transcoder{}
 // Without this a playlist (HLS, concat) in an upload makes ffmpeg fetch URLs inside our network.
 const (
 	videoFormats = "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi"
-	imageFormats = "image2,png_pipe,jpeg_pipe,webp_pipe,gif"
+	imageFormats = "image2,png_pipe,jpeg_pipe,webp_pipe,gif,mov" // mov reads HEIC
 )
 
 func safe(formats, in string) []string {
@@ -39,9 +39,10 @@ func run(ctx context.Context, name string, args ...string) (string, error) {
 
 // Probe returns the first video stream's size and the file duration.
 // It fails for anything ffprobe can't read as video, which is our real type check.
+// A HEIC lists the whole picture and its 512px tiles: the largest size counts, or the pixel limit is bypassed.
 func (Transcoder) Probe(ctx context.Context, path string) (media.Probe, error) {
 	out, err := run(ctx, "ffprobe", append([]string{"-v", "error", "-select_streams", "v:0",
-		"-show_entries", "stream=width,height:format=duration", "-of", "default=nw=1"}, safe(videoFormats+","+imageFormats, path)...)...)
+		"-show_entries", "stream_group_component=width,height:stream=width,height:format=duration", "-of", "default=nw=1"}, safe(videoFormats+","+imageFormats, path)...)...)
 	if err != nil {
 		return media.Probe{}, err
 	}
@@ -50,9 +51,11 @@ func (Transcoder) Probe(ctx context.Context, path string) (media.Probe, error) {
 		k, v, _ := strings.Cut(line, "=")
 		switch k {
 		case "width":
-			p.Width, _ = strconv.Atoi(v)
+			n, _ := strconv.Atoi(v)
+			p.Width = max(p.Width, n)
 		case "height":
-			p.Height, _ = strconv.Atoi(v)
+			n, _ := strconv.Atoi(v)
+			p.Height = max(p.Height, n)
 		case "duration":
 			p.Duration, _ = strconv.ParseFloat(v, 64)
 		}
@@ -63,14 +66,30 @@ func (Transcoder) Probe(ctx context.Context, path string) (media.Probe, error) {
 	return p, nil
 }
 
+// tiled reports whether an image is stored as a grid of tiles, like HEIC photos from iPhones.
+func tiled(ctx context.Context, path string) (bool, error) {
+	out, err := run(ctx, "ffprobe", append([]string{"-v", "error",
+		"-show_entries", "stream_group_component=nb_tiles", "-of", "default=nw=1"}, safe(imageFormats, path)...)...)
+	return strings.Contains(out, "nb_tiles="), err
+}
+
 // ToWebP resizes to at most 2048px and strips all metadata (EXIF GPS etc.).
 func (Transcoder) ToWebP(ctx context.Context, in, out string, animated bool) error {
 	codec := "libwebp"
 	if animated {
 		codec = "libwebp_anim"
 	}
-	_, err := run(ctx, "ffmpeg", append(append([]string{"-v", "error", "-y"}, safe(imageFormats, in)...),
-		"-vf", "scale='min(2048,iw)':'min(2048,ih)':force_original_aspect_ratio=decrease",
+	grid, err := tiled(ctx, in)
+	if err != nil {
+		return err
+	}
+	filter, scale := "-vf", "scale='min(2048,iw)':'min(2048,ih)':force_original_aspect_ratio=decrease"
+	if grid {
+		// ffmpeg joins the tiles in a complex filter, and refuses -vf on top of that.
+		filter, scale = "-filter_complex", "[0:g:0]"+scale
+	}
+	_, err = run(ctx, "ffmpeg", append(append([]string{"-v", "error", "-y"}, safe(imageFormats, in)...),
+		filter, scale,
 		"-map_metadata", "-1", "-c:v", codec, "-quality", "82", "-loop", "0", "-frames:v", frameCap(animated), out)...)
 	return err
 }

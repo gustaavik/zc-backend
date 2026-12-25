@@ -24,7 +24,16 @@ type Service struct {
 // converting caps image conversions at once: decoding one 50 MP photo takes about 200 MB.
 var converting = make(chan struct{}, 2)
 
-var imageTypes = map[string]bool{"image/jpeg": true, "image/png": true, "image/gif": true, "image/webp": true}
+var imageTypes = map[string]bool{"image/jpeg": true, "image/png": true, "image/gif": true, "image/webp": true, "image/heic": true}
+
+// isHEIC knows iPhone photos by their header: http.DetectContentType doesn't.
+func isHEIC(head []byte) bool {
+	if len(head) < 12 || string(head[4:8]) != "ftyp" {
+		return false
+	}
+	brand := string(head[8:12])
+	return brand == "heic" || brand == "heix" || brand == "mif1"
+}
 
 func newKey(prefix string) string {
 	b := make([]byte, 16)
@@ -43,6 +52,9 @@ func (s *Service) Upload(ctx context.Context, ownerID, path string, size int64) 
 	n, _ := io.ReadFull(f, head)
 	f.Close()
 	mime := http.DetectContentType(head[:n])
+	if isHEIC(head[:n]) {
+		mime = "image/heic"
+	}
 
 	if imageTypes[mime] {
 		if size > MaxImageBytes {

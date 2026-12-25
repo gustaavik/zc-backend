@@ -5,8 +5,8 @@ RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /api ./cmd/api
 
-FROM docker.io/library/alpine:3.22
-# ffmpeg converts uploads (images → WebP, videos → H.264 MP4).
+FROM docker.io/library/alpine:3.24
+# ffmpeg converts uploads (images → WebP, videos → H.264 MP4). iPhone HEIC photos need 8.1 or newer.
 RUN apk add --no-cache ffmpeg ca-certificates tzdata && adduser -D -u 10001 app
 COPY --from=build /api /usr/local/bin/api
 USER app
