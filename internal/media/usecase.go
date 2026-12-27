@@ -42,8 +42,8 @@ func newKey(prefix string) string {
 }
 
 // Upload stores the file at path (a temp file the caller removes).
-// Images are converted right away; videos are queued for the worker.
-func (s *Service) Upload(ctx context.Context, ownerID, path string, size int64) (Media, error) {
+// Images are converted right away; videos are queued for the worker. edit is for photos, and nil for none.
+func (s *Service) Upload(ctx context.Context, ownerID, path string, size int64, edit *Edit) (Media, error) {
 	head := make([]byte, 512)
 	f, err := os.Open(path)
 	if err != nil {
@@ -60,7 +60,7 @@ func (s *Service) Upload(ctx context.Context, ownerID, path string, size int64) 
 		if size > MaxImageBytes {
 			return Media{}, core.Invalid("file_too_large")
 		}
-		return s.uploadImage(ctx, ownerID, path, mime, size)
+		return s.uploadImage(ctx, ownerID, path, mime, size, edit)
 	}
 	if size > MaxVideoBytes {
 		return Media{}, core.Invalid("file_too_large")
@@ -98,7 +98,7 @@ func (s *Service) UploadBlob(ctx context.Context, ownerID, path string, size int
 	return m, err
 }
 
-func (s *Service) uploadImage(ctx context.Context, ownerID, path, mime string, size int64) (Media, error) {
+func (s *Service) uploadImage(ctx context.Context, ownerID, path, mime string, size int64, edit *Edit) (Media, error) {
 	p, err := s.Codec.Probe(ctx, path)
 	if err != nil {
 		return Media{}, core.Invalid("media_type")
@@ -112,9 +112,12 @@ func (s *Service) uploadImage(ctx context.Context, ownerID, path, mime string, s
 	case <-ctx.Done():
 		return Media{}, ctx.Err()
 	}
+	if mime == "image/gif" {
+		edit = nil // no client edits these, and their size below is taken from the upload
+	}
 	out := path + ".webp"
 	defer os.Remove(out)
-	if err := s.Codec.ToWebP(ctx, path, out, mime == "image/gif"); err != nil {
+	if err := s.Codec.ToWebP(ctx, path, out, mime == "image/gif", edit); err != nil {
 		slog.Warn("image convert failed", "err", err)
 		return Media{}, core.Invalid("media_type")
 	}

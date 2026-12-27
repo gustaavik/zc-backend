@@ -64,12 +64,26 @@ type Probe struct {
 	Duration      float64
 }
 
+// Edit turns a picture clockwise by quarter turns and then cuts out a part, given as fractions of the turned picture.
+// Clients do this themselves; it is for browsers that don't let a page read its own canvas, such as LibreWolf and Tor.
+type Edit struct {
+	Turns               int
+	X, Y, Width, Height float64
+}
+
+// Valid also refuses NaN, which fails every comparison.
+func (e Edit) Valid() bool {
+	const slack = 1e-6 // rounding in the browser
+	return e.Turns >= 0 && e.Turns <= 3 && e.X >= 0 && e.Y >= 0 && e.Width > 0 && e.Height > 0 &&
+		e.X+e.Width <= 1+slack && e.Y+e.Height <= 1+slack
+}
+
 // Transcoder inspects and converts files on local disk.
 type Transcoder interface {
 	// Probe fails for anything it can't read as video (images count as one frame), which is the real type check.
 	Probe(ctx context.Context, path string) (Probe, error)
-	// ToWebP resizes to at most 2048px and strips all metadata (EXIF GPS etc.).
-	ToWebP(ctx context.Context, in, out string, animated bool) error
+	// ToWebP makes the edit, if there is one, resizes to at most 2048px and strips all metadata (EXIF GPS etc.).
+	ToWebP(ctx context.Context, in, out string, animated bool, edit *Edit) error
 	ToMP4(ctx context.Context, in, out string) error
 	Poster(ctx context.Context, in, out string) error
 }

@@ -82,8 +82,8 @@ func tiled(ctx context.Context, path string) (bool, error) {
 	return strings.Contains(out, "nb_tiles="), err
 }
 
-// ToWebP resizes to at most 2048px and strips all metadata (EXIF GPS etc.).
-func (Transcoder) ToWebP(ctx context.Context, in, out string, animated bool) error {
+// ToWebP makes the edit, resizes to at most 2048px and strips all metadata (EXIF GPS etc.).
+func (Transcoder) ToWebP(ctx context.Context, in, out string, animated bool, edit *media.Edit) error {
 	codec := "libwebp"
 	if animated {
 		codec = "libwebp_anim"
@@ -93,6 +93,11 @@ func (Transcoder) ToWebP(ctx context.Context, in, out string, animated bool) err
 		return err
 	}
 	filter, scale := "-vf", "scale='min(2048,iw)':'min(2048,ih)':force_original_aspect_ratio=decrease"
+	if edit != nil {
+		// ffmpeg has already turned the picture upright here, as the browser showed it. Less than 2px can't be cut out.
+		scale = [4]string{"", "transpose=clock,", "hflip,vflip,", "transpose=cclock,"}[edit.Turns] +
+			fmt.Sprintf("crop='max(2,iw*%f)':'max(2,ih*%f)':'iw*%f':'ih*%f',", edit.Width, edit.Height, edit.X, edit.Y) + scale
+	}
 	if grid {
 		// ffmpeg joins the tiles in a complex filter, and refuses -vf on top of that.
 		filter, scale = "-filter_complex", "[0:g:0]"+scale
