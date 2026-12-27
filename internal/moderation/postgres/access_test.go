@@ -106,8 +106,17 @@ func TestSuspend(t *testing.T) {
 		return n == 4
 	}
 
+	loggedIn := func(token string) string {
+		t.Helper()
+		id, err := sessions.Authenticate(ctx, token)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+
 	token, err := sessions.NewSession(ctx, ids["rude"])
-	if err != nil || sessions.Authenticate(ctx, token) != ids["rude"] || !seen("other") || found() != 1 || !named() {
+	if err != nil || loggedIn(token) != ids["rude"] || !seen("other") || found() != 1 || !named() {
 		t.Fatalf("before: err %v", err)
 	}
 	if err := svc.Suspend(ctx, ids["other"], ids["rude"], "name", "", 0); code(err) != "forbidden" {
@@ -124,7 +133,7 @@ func TestSuspend(t *testing.T) {
 	if m := <-sent; !strings.HasPrefix(m, "acc_rude"+sfx+"@x.dk") || !strings.Contains(m, "legal@zencial.net") {
 		t.Fatalf("mail = %q", m)
 	}
-	if sessions.Authenticate(ctx, token) != "" || cut != ids["rude"] {
+	if loggedIn(token) != "" || cut != ids["rude"] {
 		t.Fatal("still logged in")
 	}
 	if _, err := sessions.NewSession(ctx, ids["rude"]); code(err) != "access_revoked" {

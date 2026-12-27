@@ -41,11 +41,15 @@ type Repository interface {
 	Get(ctx context.Context, id string) (Media, error)
 	// ClaimVideo takes one queued video; core.ErrNotFound when the queue is empty.
 	ClaimVideo(ctx context.Context) (Media, error)
+	// MarkReady also trashes the original, or the new files when the media was deleted meanwhile.
 	MarkReady(ctx context.Context, id, outKey, posterKey string, w, h int) error
 	// MarkFailed gives up after the third attempt; earlier failures are retried.
 	MarkFailed(ctx context.Context, id string) error
-	// DeleteOrphans removes media older than age that nothing uses and returns their storage keys.
-	DeleteOrphans(ctx context.Context, age time.Duration) ([]string, error)
+	// DeleteOrphans removes media older than age that nothing uses.
+	DeleteOrphans(ctx context.Context, age time.Duration) error
+	// Trash lists some storage keys of deleted media; EmptyTrash forgets them once the files are gone.
+	Trash(ctx context.Context) ([]string, error)
+	EmptyTrash(ctx context.Context, keys []string) error
 }
 
 // Blobs is object storage.

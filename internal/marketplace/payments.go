@@ -55,8 +55,8 @@ func (s *PaymentService) Onboard(ctx context.Context, user string) (string, erro
 }
 
 // ShippingOptions lists the carriers and prices for sending a listing to a country; none means it can't be ordered there.
-func (s *PaymentService) ShippingOptions(ctx context.Context, listingID, country string) ([]ShippingOption, error) {
-	l, err := s.Listings.Get(ctx, listingID)
+func (s *PaymentService) ShippingOptions(ctx context.Context, viewer, listingID, country string) ([]ShippingOption, error) {
+	l, err := s.Listings.Get(ctx, viewer, listingID)
 	if err != nil || s.Carrier == nil || !l.Buyable() {
 		return nil, err
 	}
@@ -65,7 +65,7 @@ func (s *PaymentService) ShippingOptions(ctx context.Context, listingID, country
 
 // Buy holds the listing with a pending order and returns the checkout page to send the buyer to.
 func (s *PaymentService) Buy(ctx context.Context, buyer, listingID string, p Purchase) (orderID, url string, err error) {
-	l, err := s.Listings.Get(ctx, listingID)
+	l, err := s.Listings.Get(ctx, buyer, listingID)
 	if err != nil {
 		return "", "", err
 	}
@@ -126,6 +126,17 @@ func (s *PaymentService) Get(ctx context.Context, user, id string) (Order, error
 }
 
 const system = "" // the hourly deadlines job acts as nobody
+
+// settle is a transition that moves the money, which a dispute forbids. Callers pass a context that isn't cancelled
+// when the user leaves: after Stripe has moved the money, saving that must not be undone.
+func (s *PaymentService) settle(ctx context.Context, id, user, role string, from []string, fn func(OrderRepository, LockedOrder) error) error {
+	return s.transition(ctx, id, user, role, from, func(tx OrderRepository, o LockedOrder) error {
+		if o.Disputed {
+			return core.Conflict("order_state")
+		}
+		return fn(tx, o)
+	})
+}
 
 // transition locks the order, checks who may act and from which status, then runs fn in the same transaction.
 func (s *PaymentService) transition(ctx context.Context, id, user, role string, from []string, fn func(OrderRepository, LockedOrder) error) error {
@@ -255,12 +266,13 @@ func (s *PaymentService) Confirm(ctx context.Context, buyer, id string) (Order, 
 }
 
 func (s *PaymentService) release(ctx context.Context, id, user string) error {
+	ctx = context.WithoutCancel(ctx)
 	role := "buyer"
 	if user == system {
 		role = "system"
 	}
 	var o LockedOrder
-	err := s.transition(ctx, id, user, role, []string{"paid", "shipped"}, func(tx OrderRepository, locked LockedOrder) error {
+	err := s.settle(ctx, id, user, role, []string{"paid", "shipped"}, func(tx OrderRepository, locked LockedOrder) error {
 		o = locked
 		transfer, err := s.Gateway.Transfer(ctx, Transfer{OrderID: o.ID, PaymentIntent: o.PaymentIntent, Destination: o.SellerAccount,
 			Currency: o.Currency, Amount: o.Amount - o.Fee})
@@ -277,8 +289,9 @@ func (s *PaymentService) release(ctx context.Context, id, user string) error {
 
 // Cancel lets the seller refund a paid order that hasn't shipped.
 func (s *PaymentService) Cancel(ctx context.Context, seller, id string) (Order, error) {
+	ctx = context.WithoutCancel(ctx)
 	var o LockedOrder
-	err := s.transition(ctx, id, seller, "seller", []string{"paid"}, func(tx OrderRepository, locked LockedOrder) error {
+	err := s.settle(ctx, id, seller, "seller", []string{"paid"}, func(tx OrderRepository, locked LockedOrder) error {
 		o = locked
 		if err := s.Gateway.Refund(ctx, o.ID, o.PaymentIntent); err != nil {
 			return err
@@ -339,14 +352,25 @@ func apply(ctx context.Context, tx OrderRepository, ev PaymentEvent) (*LockedOrd
 		return nil, tx.SetPayouts(ctx, ev.Account, ev.PayoutsEnabled)
 	case EventRefunded:
 		return nil, tx.RefundedByProvider(ctx, ev.PaymentIntent)
+	case EventDisputeOpened:
+		slog.Warn("payment disputed: answer it in Stripe; its order is on hold", "payment", ev.PaymentIntent)
+		return nil, tx.SetDisputed(ctx, ev.PaymentIntent, true)
+	case EventDisputeLost:
+		if err := tx.RefundedByProvider(ctx, ev.PaymentIntent); err != nil {
+			return nil, err
+		}
+		return nil, tx.SetDisputed(ctx, ev.PaymentIntent, false)
+	case EventDisputeClosed:
+		return nil, tx.SetDisputed(ctx, ev.PaymentIntent, false)
 	}
 	return nil, nil
 }
 
 // refundUnshipped gives the buyer the money back when the seller never shipped.
 func (s *PaymentService) refundUnshipped(ctx context.Context, id string) error {
+	ctx = context.WithoutCancel(ctx)
 	var o LockedOrder
-	err := s.transition(ctx, id, system, "system", []string{"paid"}, func(tx OrderRepository, locked LockedOrder) error {
+	err := s.settle(ctx, id, system, "system", []string{"paid"}, func(tx OrderRepository, locked LockedOrder) error {
 		o = locked
 		if err := s.Gateway.Refund(ctx, o.ID, o.PaymentIntent); err != nil {
 			return err

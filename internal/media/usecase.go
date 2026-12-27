@@ -182,7 +182,7 @@ func (s *Service) RunWorker(ctx context.Context) {
 		cancel()
 		if err != nil {
 			slog.Error("video transcode failed", "media", m.ID, "err", err)
-			s.Repo.MarkFailed(ctx, m.ID)
+			s.Repo.MarkFailed(context.WithoutCancel(ctx), m.ID) // also on shutdown, or it isn't retried for 30 minutes
 		}
 	}
 }
@@ -228,30 +228,39 @@ func (s *Service) processVideo(ctx context.Context, m Media) error {
 	if err := s.putFile(ctx, posterKey, "image/webp", post); err != nil {
 		return err
 	}
-	if err := s.Repo.MarkReady(ctx, m.ID, outKey, posterKey, p.Width, p.Height); err != nil {
-		return err
-	}
-	return s.Blobs.Delete(ctx, m.Key)
+	return s.Repo.MarkReady(ctx, m.ID, outKey, posterKey, p.Width, p.Height)
 }
 
-// RunCleanup deletes uploads that were never attached to anything within a day, hourly.
+// RunCleanup deletes uploads that were never attached to anything within a day, and the files of all deleted media, hourly.
 func (s *Service) RunCleanup(ctx context.Context) {
 	t := time.NewTicker(time.Hour)
 	defer t.Stop()
 	for {
-		keys, err := s.Repo.DeleteOrphans(ctx, 24*time.Hour)
-		if err != nil && !errors.Is(err, context.Canceled) {
-			slog.Error("orphan cleanup failed", "err", err)
-		}
-		if len(keys) > 0 {
-			if err := s.Blobs.Delete(ctx, keys...); err != nil {
-				slog.Error("orphan blob delete failed", "err", err)
-			}
+		if err := s.cleanup(ctx); err != nil && !errors.Is(err, context.Canceled) {
+			slog.Error("media cleanup failed", "err", err) // what is left stays in the trash for the next round
 		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+		}
+	}
+}
+
+func (s *Service) cleanup(ctx context.Context) error {
+	if err := s.Repo.DeleteOrphans(ctx, 24*time.Hour); err != nil {
+		return err
+	}
+	for {
+		keys, err := s.Repo.Trash(ctx)
+		if err != nil || len(keys) == 0 {
+			return err
+		}
+		if err := s.Blobs.Delete(ctx, keys...); err != nil {
+			return err
+		}
+		if err := s.Repo.EmptyTrash(ctx, keys); err != nil {
+			return err
 		}
 	}
 }

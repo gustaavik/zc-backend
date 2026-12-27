@@ -145,6 +145,9 @@ func (r Orders) Get(ctx context.Context, user, id string) (marketplace.Order, er
 	return os[0], nil
 }
 
+// disputed is true for an order o that is on hold.
+const disputed = `exists (select 1 from order_disputes d where d.order_id = o.id)`
+
 // Lock must run inside Tx. Open orders block account deletion, so buyer, seller and listing are present.
 func (r Orders) Lock(ctx context.Context, id string) (o marketplace.LockedOrder, err error) {
 	if _, err = r.DB.Exec(ctx, `select 1 from orders where id = $1 for update`, id); err != nil {
@@ -152,9 +155,9 @@ func (r Orders) Lock(ctx context.Context, id string) (o marketplace.LockedOrder,
 	}
 	var sh nullShipping
 	err = r.DB.QueryRow(ctx, `select o.id, coalesce(o.listing_id::text, ''), coalesce(o.buyer_id::text, ''), coalesce(o.seller_id::text, ''),
-		o.status, o.amount_minor, o.fee_minor, o.currency, coalesce(o.payment_intent, ''), coalesce(u.stripe_account_id, ''), `+shippingCols+`
+		o.status, o.amount_minor, o.fee_minor, o.currency, coalesce(o.payment_intent, ''), coalesce(u.stripe_account_id, ''), `+disputed+`, `+shippingCols+`
 		from order_state o left join users u on u.id = o.seller_id left join order_shipping sh on sh.order_id = o.id where o.id = $1`, id).
-		Scan(append([]any{&o.ID, &o.ListingID, &o.BuyerID, &o.SellerID, &o.Status, &o.Amount, &o.Fee, &o.Currency, &o.PaymentIntent, &o.SellerAccount}, sh.dest()...)...)
+		Scan(append([]any{&o.ID, &o.ListingID, &o.BuyerID, &o.SellerID, &o.Status, &o.Amount, &o.Fee, &o.Currency, &o.PaymentIntent, &o.SellerAccount, &o.Disputed}, sh.dest()...)...)
 	o.Shipping = sh.ref()
 	return
 }
@@ -178,12 +181,12 @@ func (r Orders) Refund(ctx context.Context, o marketplace.LockedOrder) error {
 }
 
 func (r Orders) ShippedBefore(ctx context.Context, t time.Time) ([]string, error) {
-	return pg.Strings(ctx, r.DB, `select id from order_state where status = 'shipped' and shipped_at < $1`, t)
+	return pg.Strings(ctx, r.DB, `select o.id from order_state o where o.status = 'shipped' and o.shipped_at < $1 and not `+disputed, t)
 }
 
 func (r Orders) UnshippedSince(ctx context.Context, t, booked time.Time) ([]string, error) {
 	return pg.Strings(ctx, r.DB, `select o.id from order_state o left join order_shipping sh on sh.order_id = o.id
-		where o.status = 'paid' and o.paid_at < $1 and (sh.booked_at is null or sh.booked_at < $2)`, t, booked)
+		where o.status = 'paid' and o.paid_at < $1 and (sh.booked_at is null or sh.booked_at < $2) and not `+disputed, t, booked)
 }
 
 func (r Orders) CancelStale(ctx context.Context, t time.Time) error {
@@ -256,5 +259,14 @@ func (r Orders) RefundedByProvider(ctx context.Context, paymentIntent string) er
 			select id, 'refunded' from order_state where id in (select order_id from order_events where payment_intent = $1) and status in ('paid', 'shipped')
 			returning order_id)
 		update listings set status = 'active' where status = 'reserved' and id in (select listing_id from orders where id in (select order_id from e))`, paymentIntent)
+	return err
+}
+
+func (r Orders) SetDisputed(ctx context.Context, paymentIntent string, disputed bool) error {
+	q := `delete from order_disputes where order_id in (select order_id from order_events where payment_intent = $1)`
+	if disputed {
+		q = `insert into order_disputes (order_id) select order_id from order_events where payment_intent = $1 on conflict do nothing`
+	}
+	_, err := r.DB.Exec(ctx, q, paymentIntent)
 	return err
 }

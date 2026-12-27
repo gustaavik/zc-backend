@@ -69,9 +69,10 @@ func TestBlock(t *testing.T) {
 	for _, u := range []string{a, b, c} {
 		post[u] = id(`insert into posts (author_id, target_type, target_id, body) values ($1::uuid, 'profile', $1::uuid, $2)`, u, word)
 	}
+	listing := map[string]string{}
 	for _, u := range []string{a, b} {
 		id(`insert into comments (post_id, author_id, body) values ($1, $2, 'x')`, post[c], u)
-		id(`insert into listings (seller_id, title, price_minor) values ($1, $2, 100)`, u, word)
+		listing[u] = id(`insert into listings (seller_id, title, price_minor) values ($1, $2, 100)`, u, word)
 		id(`insert into events (host_id, title, starts_at) values ($1, $2, now() + interval '1 day')`, u, word)
 	}
 	for _, p := range [][2]string{{a, b}, {a, c}, {b, c}} {
@@ -160,6 +161,8 @@ func TestBlock(t *testing.T) {
 			found = found || l.Seller.ID == them
 		}
 		check("listings", found, err)
+		_, err = market.Get(ctx, me, listing[them])
+		check("a listing by its link", err == nil, err)
 		_, _, err = notes.Insert(ctx, me, them, "mention", "post", post[c])
 		check("being notified", err == nil, err)
 		ok, err := repo.TakesRequests(ctx, me, them)

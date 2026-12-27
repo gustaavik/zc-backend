@@ -60,7 +60,7 @@ func (s *Service) Erase(ctx context.Context, user, confirmHandle string) error {
 	if err != nil {
 		return err
 	}
-	// Payments and files first: once the rows are gone nothing knows about them. If this fails, the user can simply try again.
+	// Payments and files first, so a finished erasure means they are gone. If this fails, the user can simply try again.
 	ctx = context.WithoutCancel(ctx) // finish even if they close the page
 	if s.Billing != nil {
 		if err := s.Billing.Close(ctx, user); err != nil {

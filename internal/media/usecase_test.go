@@ -2,10 +2,12 @@ package media
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"zencial/internal/core"
 )
@@ -78,5 +80,42 @@ func TestRotatedPhotoKeepsItsShownSize(t *testing.T) {
 	m, err := s.Upload(context.Background(), "u", path, 4)
 	if err != nil || m.Width != 1536 || m.Height != 2048 {
 		t.Fatalf("%dx%d, %v", m.Width, m.Height, err)
+	}
+}
+
+type trashRepo struct {
+	Repository
+	trash []string
+}
+
+func (r *trashRepo) DeleteOrphans(context.Context, time.Duration) error { return nil }
+func (r *trashRepo) Trash(context.Context) ([]string, error)            { return r.trash, nil }
+func (r *trashRepo) EmptyTrash(context.Context, []string) error {
+	r.trash = nil
+	return nil
+}
+
+type flakyBlobs struct {
+	Blobs
+	down bool
+}
+
+func (b *flakyBlobs) Delete(context.Context, ...string) error {
+	if b.down {
+		return errors.New("storage down")
+	}
+	return nil
+}
+
+// A file is only forgotten once it is gone from storage.
+func TestCleanupKeepsWhatItCouldNotDelete(t *testing.T) {
+	repo, blobs := &trashRepo{trash: []string{"k"}}, &flakyBlobs{down: true}
+	s := &Service{Repo: repo, Blobs: blobs}
+	if err := s.cleanup(context.Background()); err == nil || len(repo.trash) != 1 {
+		t.Fatalf("storage down: err %v, trash %v", err, repo.trash)
+	}
+	blobs.down = false
+	if err := s.cleanup(context.Background()); err != nil || len(repo.trash) != 0 {
+		t.Fatalf("storage back: err %v, trash %v", err, repo.trash)
 	}
 }

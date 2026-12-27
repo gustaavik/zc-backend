@@ -31,7 +31,7 @@ type AppCode struct {
 
 type Provider interface {
 	// AuthURL is where to send the user, with PKCE (S256 of verifier) and the nonce.
-	AuthURL(state, verifier, nonce string) string
+	AuthURL(ctx context.Context, state, verifier, nonce string) (string, error)
 	// Exchange trades the code for verified claims; it checks the ID token and the nonce.
 	Exchange(ctx context.Context, code, verifier, nonce string) (Claims, error)
 }

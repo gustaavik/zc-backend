@@ -31,9 +31,9 @@ func (f *fakeOrders) MarkShipped(context.Context, string) error {
 	f.order.Status = "shipped"
 	return nil
 }
-func (f *fakeOrders) Complete(context.Context, LockedOrder, string) error {
+func (f *fakeOrders) Complete(ctx context.Context, _ LockedOrder, _ string) error {
 	f.order.Status = "completed"
-	return nil
+	return ctx.Err()
 }
 func (f *fakeOrders) Refund(context.Context, LockedOrder) error {
 	f.order.Status = "refunded"
@@ -124,7 +124,7 @@ func TestWebhookIsRetriedAfterAFailure(t *testing.T) {
 
 type oneListing struct{ ListingRepository }
 
-func (oneListing) Get(context.Context, string) (Listing, error) {
+func (oneListing) Get(context.Context, string, string) (Listing, error) {
 	return Listing{ID: "l", Status: "active", SellerPayouts: true, PriceMinor: 100, Seller: core.UserRef{ID: "s"}, ParcelSize: "s", SellerCountry: "DK"}, nil
 }
 func (oneListing) Address(context.Context, string) (Address, error) { return danish, nil }
@@ -172,5 +172,40 @@ func TestUnshippedOrderIsRefunded(t *testing.T) {
 	s.deadlines(context.Background(), time.Now())
 	if orders.order.Status != "shipped" {
 		t.Fatalf("shipped order became %s", orders.order.Status)
+	}
+}
+
+// A buyer who closes the page while Stripe pays the seller must not undo the order, or the payout is made twice or refunded too.
+func TestPayoutIsSavedWhenTheBuyerLeaves(t *testing.T) {
+	s, orders, _ := newService("shipped")
+	ctx, cancel := context.WithCancel(context.Background())
+	s.Gateway = leaving{leave: cancel}
+	if _, err := s.Confirm(ctx, "b", "o"); err != nil || orders.order.Status != "completed" {
+		t.Fatalf("err %v, order %s", err, orders.order.Status)
+	}
+}
+
+type leaving struct {
+	fakeGateway
+	leave func()
+}
+
+func (l leaving) Transfer(context.Context, Transfer) (string, error) {
+	l.leave()
+	return "tr_1", nil
+}
+
+func TestDisputedOrderMovesNoMoney(t *testing.T) {
+	s, orders, _ := newService("paid")
+	orders.order.Disputed = true
+	if _, err := s.Confirm(context.Background(), "b", "o"); err == nil {
+		t.Error("paid the seller during a dispute")
+	}
+	if _, err := s.Cancel(context.Background(), "s", "o"); err == nil {
+		t.Error("refunded during a dispute")
+	}
+	s.deadlines(context.Background(), time.Now())
+	if orders.order.Status != "paid" {
+		t.Errorf("order became %s", orders.order.Status)
 	}
 }

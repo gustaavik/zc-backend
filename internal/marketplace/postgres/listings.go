@@ -54,8 +54,8 @@ func (r Listings) Search(ctx context.Context, viewer, q string, limit int) ([]ma
 		or l.title ilike `+pg.Contains("$1")+`) order by l.id desc limit $2`, q, limit, viewer)
 }
 
-func (r Listings) Get(ctx context.Context, id string) (marketplace.Listing, error) {
-	ls, err := r.list(ctx, selectListing+` where l.id = $1`, id)
+func (r Listings) Get(ctx context.Context, viewer, id string) (marketplace.Listing, error) {
+	ls, err := r.list(ctx, selectListing+` where l.id = $1 and not `+pg.Blocked("l.seller_id", "$2"), id, viewer)
 	if err != nil || len(ls) == 0 {
 		return marketplace.Listing{}, firstErr(err)
 	}

@@ -128,6 +128,19 @@ func TestCommunityInvites(t *testing.T) {
 	must(err)
 	must(svc.Uninvite(ctx, ids["owner"], slug, ids["friend"]))
 	join("friend", "pending")
+
+	// Opening the community lets in whoever was waiting; other edits don't.
+	_, err = svc.Update(ctx, ids["owner"], slug, communities.Fields{Name: &name})
+	must(err)
+	if c, err := svc.Get(ctx, ids["friend"], slug); err != nil || *c.MyRole != "pending" {
+		t.Errorf("after a rename: %v, %v", *c.MyRole, err)
+	}
+	public := "public"
+	_, err = svc.Update(ctx, ids["owner"], slug, communities.Fields{Visibility: &public})
+	must(err)
+	if c, err := svc.Get(ctx, ids["friend"], slug); err != nil || *c.MyRole != "member" {
+		t.Errorf("after opening up: %v, %v", *c.MyRole, err)
+	}
 }
 
 func TestCanInvite(t *testing.T) {

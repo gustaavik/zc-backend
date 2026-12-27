@@ -71,10 +71,12 @@ func (s *Service) Start(ctx context.Context, name, me, next, invite, appChalleng
 	if me != "" {
 		st.LinkUser = &me
 	}
-	if err := s.Repo.SaveState(ctx, st); err != nil {
-		return "", "", err
+	url, err = p.AuthURL(ctx, st.State, st.Verifier, st.Nonce)
+	if err != nil {
+		slog.Error("oauth provider unavailable", "provider", name, "err", err)
+		return "", "", core.Invalid("oauth_failed")
 	}
-	return p.AuthURL(st.State, st.Verifier, st.Nonce), st.State, nil
+	return url, st.State, s.Repo.SaveState(ctx, st)
 }
 
 type Callback struct {

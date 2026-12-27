@@ -96,11 +96,27 @@ func TestDeadlineQueries(t *testing.T) {
 	}
 	locked, err := orders.Lock(ctx, paid)
 	must(err)
-	if locked.Shipping == nil || locked.Shipping.ShipmentID != shipment {
-		t.Errorf("locked shipping = %+v", locked.Shipping)
+	if locked.Shipping == nil || locked.Shipping.ShipmentID != shipment || locked.Disputed {
+		t.Errorf("locked shipping = %+v, disputed %v", locked.Shipping, locked.Disputed)
 	}
 
+	// A disputed order is on hold, whether it waits for a refund or a payout.
+	must(orders.SetDisputed(ctx, "pi_"+sfx, true))
+	must(orders.SetDisputed(ctx, "pi_"+sfx, true)) // Stripe may tell twice
+	if locked, err = orders.Lock(ctx, paid); err != nil || !locked.Disputed {
+		t.Errorf("disputed = %v, %v", locked.Disputed, err)
+	}
+	if late, _ = orders.UnshippedSince(ctx, soon, soon); slices.Contains(late, paid) {
+		t.Error("disputed order is up for a refund")
+	}
 	must(orders.MarkShipped(ctx, paid))
+	if due, err := orders.ShippedBefore(ctx, soon); err != nil || slices.Contains(due, paid) {
+		t.Errorf("disputed order is up for a payout: %v", err)
+	}
+	must(orders.SetDisputed(ctx, "pi_"+sfx, false))
+	if due, err := orders.ShippedBefore(ctx, soon); err != nil || !slices.Contains(due, paid) {
+		t.Errorf("won dispute still on hold: %v", err)
+	}
 	if _, err := orders.PaidByShipment(ctx, shipment); err == nil {
 		t.Error("shipped order still waits for a scan")
 	}

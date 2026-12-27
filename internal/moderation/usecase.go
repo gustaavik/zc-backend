@@ -75,7 +75,8 @@ func (s *Service) Resolve(ctx context.Context, admin, reportID, action string) e
 	return nil
 }
 
-// deleteFiles makes removed mean gone: the files go too, not only the post that showed them.
+// deleteFiles makes removed mean gone right away: the files go too, not only the post that showed them.
+// The media cleanup tries again hourly, so a failure here only delays it.
 func (s *Service) deleteFiles(ctx context.Context, keys []string) {
 	if len(keys) == 0 {
 		return

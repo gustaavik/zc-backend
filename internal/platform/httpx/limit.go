@@ -4,6 +4,7 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"net/netip"
 	"sync"
 	"time"
 
@@ -43,9 +44,15 @@ func Limit(every rate.Limit, burst int, key func(*http.Request) string) func(htt
 }
 
 // ClientIP is the request's client address without the port (see clientIP in cmd/api for how it is set).
+// For IPv6 it is the /64 network: one home connection has a whole one and can use a new address for every request.
 func ClientIP(r *http.Request) string {
-	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
-		return host // without a proxy RemoteAddr carries the port, which changes per connection
+	host := r.RemoteAddr
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h // without a proxy RemoteAddr carries the port, which changes per connection
 	}
-	return r.RemoteAddr
+	if a, err := netip.ParseAddr(host); err == nil && a.Unmap().Is6() {
+		p, _ := a.WithZone("").Prefix(64)
+		return p.String()
+	}
+	return host
 }
