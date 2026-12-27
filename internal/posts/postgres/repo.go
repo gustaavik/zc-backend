@@ -339,8 +339,10 @@ func (r Repo) Create(ctx context.Context, np posts.NewPost) (id string, err erro
 	return
 }
 
-func (r Repo) UpdateBody(ctx context.Context, id, body string) error {
-	_, err := r.DB.Exec(ctx, `update posts set body = $2, edited_at = now() where id = $1`, id, body)
+func (r Repo) Update(ctx context.Context, id, body string, mediaIDs []string) error {
+	_, err := r.DB.Exec(ctx, `with m as (update post_media set position = t.o from unnest($3::uuid[]) with ordinality as t(m, o)
+			where post_id = $1 and media_id = t.m)
+		update posts set body = $2, edited_at = now() where id = $1`, id, body, mediaIDs)
 	return err
 }
 

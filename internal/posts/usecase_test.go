@@ -33,7 +33,7 @@ func (f *fake) Meta(_ context.Context, viewer, id string) (Meta, error) {
 func (f *fake) CanPostTo(context.Context, string, string, string) (bool, error) { return true, nil }
 func (f *fake) Create(_ context.Context, p NewPost) (string, error)             { f.created = p; return "new", nil }
 func (f *fake) Get(context.Context, string, string) (Post, error)               { return f.post, nil }
-func (f *fake) UpdateBody(context.Context, string, string) error                { return nil }
+func (f *fake) Update(context.Context, string, string, []string) error          { return nil }
 func (f *fake) CommentMeta(_ context.Context, id string) (CommentMeta, error) {
 	return f.comments[id], nil
 }
@@ -155,16 +155,32 @@ func TestMentions(t *testing.T) {
 
 func TestEditCannotEmptyAPost(t *testing.T) {
 	s, f := newSvc()
-	if _, err := s.Edit(context.Background(), "anna", "pub", "  "); err == nil {
+	if _, err := s.Edit(context.Background(), "anna", "pub", "  ", nil); err == nil {
 		t.Error("post left empty")
 	}
 	f.post.Media = []core.MediaRef{{ID: "m"}}
-	if _, err := s.Edit(context.Background(), "anna", "pub", ""); err != nil {
+	if _, err := s.Edit(context.Background(), "anna", "pub", "", nil); err != nil {
 		t.Errorf("photo without text: %v", err)
 	}
 	f.post.Poll = &Poll{}
-	if _, err := s.Edit(context.Background(), "anna", "pub", ""); err == nil {
+	if _, err := s.Edit(context.Background(), "anna", "pub", "", nil); err == nil {
 		t.Error("emptied a poll's question")
+	}
+}
+
+func TestEditOnlyReordersMedia(t *testing.T) {
+	s, f := newSvc()
+	f.post.Media = []core.MediaRef{{ID: "a"}, {ID: "b"}}
+	for _, c := range []struct {
+		ids []string
+		ok  bool
+	}{
+		{nil, true}, {[]string{"b", "a"}, true},
+		{[]string{}, false}, {[]string{"a"}, false}, {[]string{"a", "a"}, false}, {[]string{"a", "x"}, false}, {[]string{"a", "b", "x"}, false},
+	} {
+		if _, err := s.Edit(context.Background(), "anna", "pub", "hej", c.ids); (err == nil) != c.ok {
+			t.Errorf("%v: %v", c.ids, err)
+		}
 	}
 }
 
