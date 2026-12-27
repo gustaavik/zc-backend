@@ -23,12 +23,14 @@ type Preview struct {
 	Revoked      bool // the author's access is revoked
 }
 
-// Sanction is something a moderator did about a user. Kind is warning, suspension, restored or content_removed.
+// Sanction is something a moderator did about a user. Kind is warning, suspension, restored, content_removed
+// or renamed.
 type Sanction struct {
 	Kind, Reason, Note string
 	Until              *time.Time // when a suspension ends; nil is until an admin lifts it
 	By                 *core.UserRef
 	CreatedAt          time.Time
+	NewName            string // for the email when renamed; the history has it in Note
 }
 
 // PastReport is a report about something the user made, or about them.
@@ -66,6 +68,8 @@ type Repository interface {
 	// Restore gives access back; core.ErrNotFound when it isn't revoked.
 	Restore(ctx context.Context, by, user string) error
 	Warn(ctx context.Context, by, user string, x Sanction) (Contact, error)
+	// Rename changes both names and records the old ones; core.ErrNotFound when they already are so.
+	Rename(ctx context.Context, by, user, handle, name string, x Sanction) (Contact, error)
 	// RemoveAll deletes the user's posts, comments, listings without an open order, and events, and resolves the
 	// reports about them. It returns the storage keys to delete and those reports by subject type.
 	RemoveAll(ctx context.Context, by, user string) (keys []string, author Contact, notices map[string][]Notice, err error)

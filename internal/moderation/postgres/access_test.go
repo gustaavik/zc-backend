@@ -209,6 +209,75 @@ func TestSuspend(t *testing.T) {
 	}
 }
 
+// Renaming changes both names, mails the person once and keeps the old name in the history.
+func TestRename(t *testing.T) {
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close) // after the deletes below, which are cleanups too
+	sfx := fmt.Sprint(time.Now().UnixNano() % 1e8)
+	user := func(n string, admin bool) (id string) {
+		if err := pool.QueryRow(ctx, `insert into users (email, handle, display_name, locale, is_admin) values ($1, $2, 'Old', 'en', $3) returning id`,
+			"rn_"+n+sfx+"@x.dk", "rn_"+n+sfx, admin).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { pool.Exec(ctx, `delete from users where id = $1`, id) })
+		return
+	}
+	admin, rude, other := user("admin", true), user("rude", false), user("other", false)
+	names := func() (s string) {
+		if err := pool.QueryRow(ctx, `select display_name || ' @' || handle::text from users where id = $1`, rude).Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	sent := make(mails, 4)
+	svc := &moderation.Service{Repo: postgres.Repo{DB: pg.New(pool)}, Mail: sent}
+	note := strings.Repeat("æ", 1000) // the longest allowed still fits after the names
+	for _, c := range []struct{ by, who, handle, name, reason, want string }{
+		{other, rude, "rn_new" + sfx, "New", "name", "forbidden"},
+		{admin, admin, "rn_new" + sfx, "New", "name", "revoke_admin"},
+		{admin, rude, "RN_other" + sfx, "New", "name", "handle_taken"},
+		{admin, rude, "no spaces", "New", "name", "handle_invalid"},
+		{admin, rude, "rn_new" + sfx, " ", "name", "name_invalid"},
+		{admin, rude, "rn_new" + sfx, "New", "", "invalid"},
+	} {
+		var e *core.Error
+		if err := svc.Rename(ctx, c.by, c.who, c.handle, c.name, c.reason, note); !errors.As(err, &e) || e.Code != c.want {
+			t.Errorf("want %s, got %v", c.want, err)
+		}
+	}
+	if got := names(); got != "Old @rn_rude"+sfx {
+		t.Fatalf("a refused rename changed the name: %s", got)
+	}
+	for range 2 { // the second changes nothing and mails nobody
+		if err := svc.Rename(ctx, admin, rude, "rn_new"+sfx, " New ", "name", note); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := names(); got != "New @rn_new"+sfx {
+		t.Fatalf("renamed to %s", got)
+	}
+	if m := <-sent; !strings.HasPrefix(m, "rn_rude"+sfx+"@x.dk") || !strings.Contains(m, "New (@rn_new"+sfx+")") {
+		t.Fatalf("mail = %q", m)
+	}
+	if err := svc.Rename(ctx, admin, rude, "RN_new"+sfx, "New", "name", ""); err != nil || names() != "New @RN_new"+sfx {
+		t.Fatalf("only the case changed: %v, %s", err, names())
+	}
+	<-sent
+	h, err := svc.History(ctx, admin, rude)
+	if err != nil || len(h.Sanctions) != 2 || h.Sanctions[1].Kind != "renamed" ||
+		h.Sanctions[1].Note != "Old (@rn_rude"+sfx+") → New (@rn_new"+sfx+")\n"+note {
+		t.Fatalf("history = %+v, %v", h, err)
+	}
+}
+
 // Removing everything takes the spammer's posts, comments, listings and events, and nobody else's things.
 func TestRemoveAll(t *testing.T) {
 	url := os.Getenv("TEST_DATABASE_URL")
