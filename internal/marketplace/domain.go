@@ -112,6 +112,7 @@ type LockedOrder struct {
 	ID, ListingID, BuyerID, SellerID, Status, Currency, PaymentIntent, SellerAccount string
 	Amount, Fee                                                                      int64
 	Shipping                                                                         *Shipping // nil when shipped by hand
+	Disputed                                                                         bool      // the buyer's bank is deciding: move no money
 }
 
 type NewOrder struct {
@@ -131,7 +132,8 @@ type Purchase struct {
 type ListingRepository interface {
 	List(ctx context.Context, q ListingQuery) ([]Listing, error)
 	Search(ctx context.Context, viewer, q string, limit int) ([]Listing, error)
-	Get(ctx context.Context, id string) (Listing, error)
+	// Get finds nothing when the seller and viewer have a block between them.
+	Get(ctx context.Context, viewer, id string) (Listing, error)
 	OwnsImages(ctx context.Context, user string, ids []string) (bool, error)
 	Create(ctx context.Context, seller string, f ListingFields) (string, error)
 	Update(ctx context.Context, id string, f ListingFields) error
@@ -189,6 +191,8 @@ type OrderRepository interface {
 	ExpireCheckout(ctx context.Context, orderID string) error
 	SetPayouts(ctx context.Context, account string, enabled bool) error
 	RefundedByProvider(ctx context.Context, paymentIntent string) error
+	// SetDisputed marks the payment's order as disputed, or as no longer disputed.
+	SetDisputed(ctx context.Context, paymentIntent string, disputed bool) error
 }
 
 // PaymentGateway is the payment provider (Stripe Connect).
@@ -235,6 +239,9 @@ const (
 	EventCheckoutExpired
 	EventAccountUpdated
 	EventRefunded
+	EventDisputeOpened
+	EventDisputeClosed // the money stays with us
+	EventDisputeLost   // the bank gave the buyer the money back
 )
 
 func validCategory(c *string) bool { return c == nil || slices.Contains(Categories, *c) }

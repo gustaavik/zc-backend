@@ -127,7 +127,13 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	pool, err := pgxpool.New(ctx, env("DATABASE_URL", "postgres://zencial:zencial@localhost:5432/zencial"))
+	dbConf, err := pgxpool.ParseConfig(env("DATABASE_URL", "postgres://zencial:zencial@localhost:5432/zencial"))
+	if err != nil {
+		return err
+	}
+	// The default is one per CPU core. Some transactions wait for Stripe or the carrier, and must not hold up everyone.
+	dbConf.MaxConns = 20
+	pool, err := pgxpool.NewWithConfig(ctx, dbConf)
 	if err != nil {
 		return err
 	}
@@ -166,7 +172,7 @@ func run() error {
 	authSvc := &auth.Service{Repo: authpg.Repo{DB: db}, BaseURL: baseURL, InviteOnly: inviteOnly, Disconnect: hub.Close,
 		Mail: mail.SMTP{Addr: env("SMTP_ADDR", "localhost:2525"), User: os.Getenv("SMTP_USER"), Pass: os.Getenv("SMTP_PASS"),
 			From: env("MAIL_FROM", "Zencial <no-reply@zencial.net>")}}
-	oauthSvc := &oauth.Service{Repo: oauthpg.Repo{DB: db}, Sessions: authSvc, InviteOnly: inviteOnly, Providers: oidc.Discover(ctx, baseURL, []oidc.Config{
+	oauthSvc := &oauth.Service{Repo: oauthpg.Repo{DB: db}, Sessions: authSvc, InviteOnly: inviteOnly, Providers: oidc.New(baseURL, []oidc.Config{
 		{Name: "google", Issuer: "https://accounts.google.com", ClientID: os.Getenv("GOOGLE_CLIENT_ID"),
 			ClientSecret: os.Getenv("GOOGLE_CLIENT_SECRET"), Scopes: []string{"email", "profile"}},
 		// shortcut: APPLE_CLIENT_SECRET is a pre-signed JWT that expires after 6 months; sign it in-process if that gets annoying.
@@ -187,7 +193,10 @@ func run() error {
 	listingSvc := &marketplace.ListingService{Repo: listingRepo}
 	var paymentSvc *marketplace.PaymentService
 	if key := os.Getenv("STRIPE_SECRET_KEY"); key != "" {
-		fee, _ := strconv.ParseInt(env("PLATFORM_FEE_PERCENT", "5"), 10, 64)
+		fee, err := strconv.ParseInt(env("PLATFORM_FEE_PERCENT", "5"), 10, 64)
+		if err != nil || fee < 0 || fee > 100 {
+			return errors.New("PLATFORM_FEE_PERCENT must be a whole number from 0 to 100")
+		}
 		paymentSvc = &marketplace.PaymentService{Orders: marketpg.Orders{DB: db}, Listings: listingRepo, Notify: notify,
 			Gateway: stripe.Gateway{Client: stripeapi.NewClient(key), WebhookSecret: os.Getenv("STRIPE_WEBHOOK_SECRET")},
 			BaseURL: baseURL, FeePercent: fee}

@@ -25,7 +25,19 @@ func postCommunityOf(p string) string {
 // and for event posts not in an invite-only event they aren't a guest of. Posts whose community or
 // event was deleted, or whose author and viewer have a block between them, are hidden: they'd otherwise pass the private-community check.
 func canSeeOf(p, viewer string) string {
-	return `not ` + pg.Blocked(p+".author_id", viewer) + ` and (` + p + `.target_type <> 'community' or exists (select 1 from communities c0 where c0.id = ` + p + `.target_id))
+	return `not ` + pg.Blocked(p+".author_id", viewer) + ` and ` + readableOf(p, viewer)
+}
+
+// moderatesOf is true when viewer runs the community or event post p is in, as in CanModerate.
+func moderatesOf(p, viewer string) string {
+	return `(` + p + `.target_type = 'community' and exists (select 1 from community_members mo where mo.community_id = ` + p + `.target_id
+		and mo.user_id = ` + viewer + ` and mo.status = 'active' and mo.role in ('owner', 'moderator'))
+	or ` + p + `.target_type = 'event' and exists (select 1 from events mo where mo.id = ` + p + `.target_id and mo.host_id = ` + viewer + `))`
+}
+
+// readableOf is canSeeOf without the blocks.
+func readableOf(p, viewer string) string {
+	return `(` + p + `.target_type <> 'community' or exists (select 1 from communities c0 where c0.id = ` + p + `.target_id))
 	and not exists (select 1 from communities c where c.id = ` + postCommunityOf(p) + ` and c.visibility = 'private'
 	and not exists (select 1 from community_members cm where cm.community_id = c.id and cm.user_id = ` + viewer + ` and cm.status = 'active'))
 	and (` + p + `.target_type <> 'profile' or exists (select 1 from users a where a.id = ` + p + `.author_id
@@ -37,6 +49,9 @@ func canSeeOf(p, viewer string) string {
 var (
 	postCommunity = postCommunityOf("p")
 	canSee        = canSeeOf("p", "$1")
+	// canSeeHere also shows moderators the posts of someone they have a block with, in the place they run:
+	// blocking a moderator must not put anyone out of their reach.
+	canSeeHere = `(not ` + pg.Blocked("p.author_id", "$1") + ` or ` + moderatesOf("p", "$1") + `) and ` + readableOf("p", "$1")
 	// restricted posts can't be shared: private-community posts, profile posts not meant for everyone
 	// posts in invite-only events, and listing posts (a share couldn't show the listing).
 	restricted = `(exists (select 1 from communities c where c.id = ` + postCommunity + ` and c.visibility = 'private')
@@ -243,7 +258,7 @@ func (r Repo) Feed(ctx context.Context, viewer string, q posts.FeedQuery) ([]pos
 
 func (r Repo) ByTarget(ctx context.Context, viewer, ttype, tid string, p core.Page) ([]posts.Post, error) {
 	return r.list(ctx, selectPost+` where p.deleted_at is null and p.target_type = $2 and p.target_id = $3
-		and ($4::uuid is null or p.id < $4) and `+canSee+` order by p.id desc limit $5`, viewer, ttype, tid, p.Before, p.Limit)
+		and ($4::uuid is null or p.id < $4) and `+canSeeHere+` order by p.id desc limit $5`, viewer, ttype, tid, p.Before, p.Limit)
 }
 
 const tsq = `(websearch_to_tsquery('danish', $2) || websearch_to_tsquery('english', $2))`
@@ -266,7 +281,7 @@ func (r Repo) Get(ctx context.Context, viewer, id string) (posts.Post, error) {
 
 func (r Repo) Meta(ctx context.Context, viewer, id string) (m posts.Meta, err error) {
 	err = r.DB.QueryRow(ctx, `select p.author_id, p.target_type, p.target_id, p.shared_post_id,
-		p.deleted_at is null and `+canSee+`,
+		p.deleted_at is null and `+canSeeHere+`,
 		`+restricted+`
 		from posts p where p.id = $2`, viewer, id).
 		Scan(&m.AuthorID, &m.TargetType, &m.TargetID, &m.SharedPostID, &m.Visible, &m.Restricted)
@@ -360,7 +375,8 @@ func (r Repo) comments(ctx context.Context, sql string, args ...any) ([]posts.Co
 }
 
 func (r Repo) Comments(ctx context.Context, viewer, postID string, after *string, limit int) ([]posts.Comment, error) {
-	return r.comments(ctx, selectComment+` where c.post_id = $2 and not `+pg.Blocked("c.author_id", "$1")+`
+	return r.comments(ctx, selectComment+` where c.post_id = $2 and (not `+pg.Blocked("c.author_id", "$1")+`
+			or exists (select 1 from posts p where p.id = c.post_id and `+moderatesOf("p", "$1")+`))
 		and ($3::uuid is null or c.id > $3) order by c.id limit $4`, viewer, postID, after, limit)
 }
 

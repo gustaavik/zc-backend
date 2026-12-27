@@ -113,7 +113,9 @@ func (g Gateway) ParseEvent(payload []byte, signature string) (marketplace.Payme
 	}
 	out := marketplace.PaymentEvent{ID: ev.ID}
 	switch ev.Type {
-	case "checkout.session.completed", "checkout.session.expired":
+	case "checkout.session.completed", "checkout.session.expired",
+		// Some payment methods only pay, or fail to, after the checkout is completed.
+		"checkout.session.async_payment_succeeded", "checkout.session.async_payment_failed":
 		var s stripe.CheckoutSession
 		if err := s.UnmarshalJSON(ev.Data.Raw); err != nil {
 			return out, err
@@ -122,7 +124,7 @@ func (g Gateway) ParseEvent(payload []byte, signature string) (marketplace.Payme
 			break // a membership, handled by its own webhook
 		}
 		out.Type, out.OrderID = marketplace.EventCheckoutExpired, s.ClientReferenceID
-		if ev.Type == "checkout.session.completed" {
+		if ev.Type == "checkout.session.completed" || ev.Type == "checkout.session.async_payment_succeeded" {
 			out.Type, out.Paid = marketplace.EventCheckoutCompleted, s.PaymentStatus == stripe.CheckoutSessionPaymentStatusPaid
 		}
 		if s.PaymentIntent != nil {
@@ -141,6 +143,21 @@ func (g Gateway) ParseEvent(payload []byte, signature string) (marketplace.Payme
 		}
 		if c.PaymentIntent != nil && c.Refunded {
 			out.Type, out.PaymentIntent = marketplace.EventRefunded, c.PaymentIntent.ID
+		}
+	case "charge.dispute.created", "charge.dispute.closed":
+		var d stripe.Dispute
+		if err := d.UnmarshalJSON(ev.Data.Raw); err != nil {
+			return out, err
+		}
+		if d.PaymentIntent == nil {
+			break
+		}
+		out.Type, out.PaymentIntent = marketplace.EventDisputeOpened, d.PaymentIntent.ID
+		if ev.Type == "charge.dispute.closed" {
+			out.Type = marketplace.EventDisputeClosed
+			if d.Status == stripe.DisputeStatusLost {
+				out.Type = marketplace.EventDisputeLost
+			}
 		}
 	}
 	return out, nil

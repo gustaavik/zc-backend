@@ -44,7 +44,12 @@ func Middleware(svc *auth.Service) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if t := Token(r); t != "" {
-				if id := svc.Authenticate(r.Context(), t); id != "" {
+				id, err := svc.Authenticate(r.Context(), t)
+				if err != nil { // not a 401: clients would think the user is logged out
+					httpx.Fail(w, r, err)
+					return
+				}
+				if id != "" {
 					r = r.WithContext(httpx.WithUser(r.Context(), id))
 				}
 			}

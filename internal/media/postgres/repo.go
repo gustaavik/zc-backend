@@ -43,22 +43,33 @@ func (r Repo) ClaimVideo(ctx context.Context) (media.Media, error) {
 }
 
 func (r Repo) MarkReady(ctx context.Context, id, outKey, posterKey string, w, h int) error {
-	_, err := r.DB.Exec(ctx, `update media set status = 'ready', out_key = $2, poster_key = $3, width = $4, height = $5 where id = $1`,
-		id, outKey, posterKey, w, h)
+	_, err := r.DB.Exec(ctx, `with m as (update media set status = 'ready', out_key = $2, poster_key = $3, width = $4, height = $5
+			where id = $1 returning key)
+		insert into blob_trash select key from m
+			union all select k from unnest(array[$2, $3]::text[]) k where not exists (select 1 from m)
+		on conflict do nothing`, id, outKey, posterKey, w, h)
 	return err
 }
 
-func (r Repo) DeleteOrphans(ctx context.Context, age time.Duration) ([]string, error) {
-	return pg.Strings(ctx, r.DB, `with gone as (delete from media m where m.created_at < now() - make_interval(secs => $1)
+func (r Repo) DeleteOrphans(ctx context.Context, age time.Duration) error {
+	_, err := r.DB.Exec(ctx, `delete from media m where m.created_at < now() - make_interval(secs => $1)
 			and (m.claimed_at is null or m.claimed_at < now() - interval '30 minutes')
 			and not exists (select 1 from post_media x where x.media_id = m.id)
 			and not exists (select 1 from listing_media x where x.media_id = m.id)
 			and not exists (select 1 from messages x where x.media_id = m.id)
 			and not exists (select 1 from users x where m.id in (x.avatar_id, x.cover_id))
 			and not exists (select 1 from communities x where m.id in (x.avatar_id, x.cover_id))
-			and not exists (select 1 from events x where x.cover_id = m.id)
-			returning key, out_key, poster_key)
-		select k from gone, unnest(array[key, out_key, poster_key]) k where k is not null`, age.Seconds())
+			and not exists (select 1 from events x where x.cover_id = m.id)`, age.Seconds())
+	return err
+}
+
+func (r Repo) Trash(ctx context.Context) ([]string, error) {
+	return pg.Strings(ctx, r.DB, `select key from blob_trash limit 500`)
+}
+
+func (r Repo) EmptyTrash(ctx context.Context, keys []string) error {
+	_, err := r.DB.Exec(ctx, `delete from blob_trash where key = any($1)`, keys)
+	return err
 }
 
 func (r Repo) MarkFailed(ctx context.Context, id string) error {

@@ -78,14 +78,16 @@ func (r Repo) Role(ctx context.Context, user, slug string) (id, role string, err
 }
 
 func (r Repo) Update(ctx context.Context, id, by string, f communities.Fields) error {
-	// Avatar/cover must be the editor's own image.
-	_, err := r.DB.Exec(ctx, `update communities set name = coalesce($2, name), description = coalesce($3, description),
+	// Avatar/cover must be the editor's own image. A community that opens up lets in those who were waiting.
+	_, err := r.DB.Exec(ctx, `with c as (update communities set name = coalesce($2, name), description = coalesce($3, description),
 		visibility = coalesce($4, visibility),
 		avatar_id = case when $5::text is null then avatar_id when $5 = '' then null
 			else (select m.id from media m where m.id = $5::uuid and m.owner_id = $6 and m.kind = 'image') end,
 		cover_id = case when $7::text is null then cover_id when $7 = '' then null
 			else (select m.id from media m where m.id = $7::uuid and m.owner_id = $6 and m.kind = 'image') end
-		where id = $1`, id, f.Name, f.Description, f.Visibility, f.AvatarID, by, f.CoverID)
+		where id = $1 returning id, visibility)
+		update community_members m set status = 'active' from c
+		where m.community_id = c.id and c.visibility = 'public' and m.status = 'pending'`, id, f.Name, f.Description, f.Visibility, f.AvatarID, by, f.CoverID)
 	return err
 }
 

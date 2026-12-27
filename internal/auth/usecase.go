@@ -123,13 +123,13 @@ func (s *Service) Logout(ctx context.Context, token string) error {
 	return s.Repo.DeleteSession(ctx, hashToken(token))
 }
 
-// Authenticate returns the user id for a session token, or "" if invalid.
-func (s *Service) Authenticate(ctx context.Context, token string) string {
-	if token == "" {
-		return ""
+// Authenticate returns the user id for a session token, or "" if invalid. An error means we couldn't tell.
+func (s *Service) Authenticate(ctx context.Context, token string) (string, error) {
+	id, err := s.Repo.SessionUser(ctx, hashToken(token))
+	if errors.Is(err, core.ErrNotFound) {
+		return "", nil
 	}
-	id, _ := s.Repo.SessionUser(ctx, hashToken(token))
-	return id
+	return id, err
 }
 
 // NewSession starts a session for a user who signed in some way (password or OAuth).

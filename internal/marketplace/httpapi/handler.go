@@ -175,7 +175,7 @@ type shippingOption struct {
 
 // shipping lists what sending the listing to ?country costs.
 func (h *Handler) shipping(w http.ResponseWriter, r *http.Request) error {
-	os, err := h.Payments.ShippingOptions(r.Context(), chi.URLParam(r, "id"), r.URL.Query().Get("country"))
+	os, err := h.Payments.ShippingOptions(r.Context(), httpx.Me(r), chi.URLParam(r, "id"), r.URL.Query().Get("country"))
 	if err != nil {
 		return err
 	}

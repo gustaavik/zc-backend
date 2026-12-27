@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"golang.org/x/sync/semaphore"
 	"golang.org/x/time/rate"
 
 	"zencial/internal/core"
@@ -18,6 +19,10 @@ import (
 )
 
 type Handler struct{ Svc *media.Service }
+
+// staging caps the bytes of uploads in /tmp at once; more wait their turn. Kubernetes stops the pod when /tmp passes
+// 4 GB (deploy/k8s/api.yaml), and the video worker needs some of that.
+var staging = semaphore.NewWeighted(5 << 29)
 
 // Public: GET /{id}, GET /{id}/poster. Logged in: POST / (multipart field "file"; ?encrypted=1 stores it untouched).
 func (h *Handler) Routes(r chi.Router) {
@@ -28,7 +33,22 @@ func (h *Handler) Routes(r chi.Router) {
 }
 
 func (h *Handler) upload(w http.ResponseWriter, r *http.Request) error {
-	r.Body = http.MaxBytesReader(w, r.Body, media.MaxVideoBytes+1<<20)
+	encrypted := r.URL.Query().Get("encrypted") == "1"
+	size := int64(media.MaxVideoBytes + 1<<20)
+	if encrypted {
+		size = media.MaxBlobBytes + 1<<20
+	}
+	if r.ContentLength > size {
+		return core.Invalid("file_too_large")
+	}
+	if r.ContentLength >= 0 {
+		size = r.ContentLength
+	}
+	if err := staging.Acquire(r.Context(), size); err != nil {
+		return err
+	}
+	defer staging.Release(size)
+	r.Body = http.MaxBytesReader(w, r.Body, size)
 	mr, err := r.MultipartReader()
 	if err != nil {
 		return core.Invalid("bad_upload")
@@ -42,16 +62,16 @@ func (h *Handler) upload(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	defer os.Remove(tmp.Name())
-	size, err := io.Copy(tmp, part)
+	n, err := io.Copy(tmp, part)
 	tmp.Close()
 	if err != nil {
 		return core.Invalid("file_too_large")
 	}
 	upload := h.Svc.Upload
-	if r.URL.Query().Get("encrypted") == "1" {
+	if encrypted {
 		upload = h.Svc.UploadBlob
 	}
-	m, err := upload(r.Context(), httpx.Me(r), tmp.Name(), size)
+	m, err := upload(r.Context(), httpx.Me(r), tmp.Name(), n)
 	if err != nil {
 		return err
 	}

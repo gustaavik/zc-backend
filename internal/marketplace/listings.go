@@ -20,7 +20,7 @@ func (s *ListingService) List(ctx context.Context, q ListingQuery) ([]Listing, e
 }
 
 func (s *ListingService) Get(ctx context.Context, viewer, id string) (Listing, error) {
-	l, err := s.Repo.Get(ctx, id)
+	l, err := s.Repo.Get(ctx, viewer, id)
 	if err != nil {
 		return l, err
 	}

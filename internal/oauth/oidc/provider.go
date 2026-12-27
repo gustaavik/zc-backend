@@ -4,7 +4,9 @@ package oidc
 import (
 	"context"
 	"errors"
-	"log/slog"
+	"net/http"
+	"sync"
+	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
@@ -19,51 +21,68 @@ type Config struct {
 }
 
 type Provider struct {
-	cfg      Config
-	oauth    oauth2.Config
-	verifier *oidc.IDTokenVerifier
+	cfg     Config
+	baseURL string
+	mu      sync.Mutex
+	op      *oidc.Provider // nil until discovery has worked
 }
 
-// Discover sets up every provider with a client id; failures are logged and that provider stays off.
-func Discover(ctx context.Context, baseURL string, cfgs []Config) map[string]oauth.Provider {
+// New sets up every provider with a client id. Each fetches its settings when first used, so one that can't be
+// reached while the API starts works again as soon as it can.
+func New(baseURL string, cfgs []Config) map[string]oauth.Provider {
 	out := map[string]oauth.Provider{}
 	for _, c := range cfgs {
-		if c.ClientID == "" {
-			continue
-		}
-		op, err := oidc.NewProvider(ctx, c.Issuer)
-		if err != nil {
-			slog.Error("oidc discovery failed", "provider", c.Name, "err", err)
-			continue
-		}
-		out[c.Name] = &Provider{
-			cfg: c,
-			oauth: oauth2.Config{
-				ClientID: c.ClientID, ClientSecret: c.ClientSecret, Endpoint: op.Endpoint(),
-				RedirectURL: baseURL + "/api/auth/oauth/" + c.Name + "/callback",
-				Scopes:      append([]string{oidc.ScopeOpenID}, c.Scopes...),
-			},
-			verifier: op.Verifier(&oidc.Config{ClientID: c.ClientID}),
+		if c.ClientID != "" {
+			out[c.Name] = &Provider{cfg: c, baseURL: baseURL}
 		}
 	}
 	return out
 }
 
-func (p *Provider) AuthURL(state, verifier, nonce string) string {
+// client is for every call to a provider; the default one has no timeout.
+var client = &http.Client{Timeout: 10 * time.Second}
+
+func (p *Provider) discover(ctx context.Context) (*oidc.Provider, *oauth2.Config, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.op == nil {
+		op, err := oidc.NewProvider(ctx, p.cfg.Issuer)
+		if err != nil {
+			return nil, nil, err
+		}
+		p.op = op
+	}
+	return p.op, &oauth2.Config{
+		ClientID: p.cfg.ClientID, ClientSecret: p.cfg.ClientSecret, Endpoint: p.op.Endpoint(),
+		RedirectURL: p.baseURL + "/api/auth/oauth/" + p.cfg.Name + "/callback",
+		Scopes:      append([]string{oidc.ScopeOpenID}, p.cfg.Scopes...),
+	}, nil
+}
+
+func (p *Provider) AuthURL(ctx context.Context, state, verifier, nonce string) (string, error) {
+	_, conf, err := p.discover(oidc.ClientContext(ctx, client))
+	if err != nil {
+		return "", err
+	}
 	opts := []oauth2.AuthCodeOption{oauth2.S256ChallengeOption(verifier), oidc.Nonce(nonce)}
 	if p.cfg.FormPost {
 		opts = append(opts, oauth2.SetAuthURLParam("response_mode", "form_post"))
 	}
-	return p.oauth.AuthCodeURL(state, opts...)
+	return conf.AuthCodeURL(state, opts...), nil
 }
 
 func (p *Provider) Exchange(ctx context.Context, code, verifier, nonce string) (oauth.Claims, error) {
-	tok, err := p.oauth.Exchange(ctx, code, oauth2.VerifierOption(verifier))
+	ctx = oidc.ClientContext(ctx, client)
+	op, conf, err := p.discover(ctx)
+	if err != nil {
+		return oauth.Claims{}, err
+	}
+	tok, err := conf.Exchange(ctx, code, oauth2.VerifierOption(verifier))
 	if err != nil {
 		return oauth.Claims{}, err
 	}
 	raw, _ := tok.Extra("id_token").(string)
-	idt, err := p.verifier.Verify(ctx, raw)
+	idt, err := op.Verifier(&oidc.Config{ClientID: p.cfg.ClientID}).Verify(ctx, raw)
 	if err != nil {
 		return oauth.Claims{}, err
 	}
