@@ -3,11 +3,13 @@ package moderation
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"zencial/internal/auth"
 	"zencial/internal/core"
 	"zencial/internal/media"
 )
@@ -149,6 +151,30 @@ func (s *Service) Warn(ctx context.Context, admin, user, reason, note string) er
 		return err
 	}
 	c, err := s.Repo.Warn(ctx, admin, user, x)
+	if err != nil {
+		return err
+	}
+	return s.tell(ctx, admin, user, c, x)
+}
+
+// Rename changes a user's username and display name, and tells them why.
+func (s *Service) Rename(ctx context.Context, admin, user, handle, name, reason, note string) error {
+	if err := s.target(ctx, admin, user); err != nil {
+		return err
+	}
+	name = strings.TrimSpace(name)
+	if err := auth.ValidName(handle, name); err != nil {
+		return err
+	}
+	x, err := sanction("renamed", reason, note)
+	if err != nil {
+		return err
+	}
+	x.NewName = fmt.Sprintf("%s (@%s)", name, handle)
+	c, err := s.Repo.Rename(ctx, admin, user, handle, name, x)
+	if errors.Is(err, core.ErrNotFound) {
+		return nil // nothing changed: don't mail
+	}
 	if err != nil {
 		return err
 	}

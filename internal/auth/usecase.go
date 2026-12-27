@@ -36,6 +36,17 @@ func validPassword(pw string) error {
 	return nil
 }
 
+// ValidName checks a username and a trimmed display name.
+func ValidName(handle, displayName string) error {
+	if !handleRe.MatchString(handle) {
+		return core.Invalid("handle_invalid")
+	}
+	if displayName == "" || utf8.RuneCountInString(displayName) > 80 {
+		return core.Invalid("name_invalid")
+	}
+	return nil
+}
+
 // Signup creates the account and returns a session token.
 func (s *Service) Signup(ctx context.Context, in Signup) (token string, err error) {
 	in.Email = strings.TrimSpace(in.Email)
@@ -43,11 +54,8 @@ func (s *Service) Signup(ctx context.Context, in Signup) (token string, err erro
 	if _, err := mail.ParseAddress(in.Email); err != nil || strings.ContainsAny(in.Email, "<> ") {
 		return "", core.Invalid("email_invalid")
 	}
-	if !handleRe.MatchString(in.Handle) {
-		return "", core.Invalid("handle_invalid")
-	}
-	if in.DisplayName == "" || utf8.RuneCountInString(in.DisplayName) > 80 {
-		return "", core.Invalid("name_invalid")
+	if err := ValidName(in.Handle, in.DisplayName); err != nil {
+		return "", err
 	}
 	if err := validPassword(in.Password); err != nil {
 		return "", err

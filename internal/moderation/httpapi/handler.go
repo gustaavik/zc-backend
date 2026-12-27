@@ -24,6 +24,7 @@ func (h *Handler) Routes(r chi.Router) {
 	r.Post("/admin/users/{id}/revoke", httpx.Handler(h.suspend).ServeHTTP)
 	r.Delete("/admin/users/{id}/revoke", h.act((*moderation.Service).Restore))
 	r.Post("/admin/users/{id}/warn", httpx.Handler(h.warn).ServeHTTP)
+	r.Post("/admin/users/{id}/rename", httpx.Handler(h.rename).ServeHTTP)
 	r.Delete("/admin/users/{id}/content", h.act((*moderation.Service).RemoveAll))
 }
 
@@ -119,6 +120,22 @@ func (h *Handler) warn(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	if err := h.Svc.Warn(r.Context(), httpx.Me(r), chi.URLParam(r, "id"), in.Reason, in.Note); err != nil {
+		return err
+	}
+	return httpx.NoContent(w)
+}
+
+func (h *Handler) rename(w http.ResponseWriter, r *http.Request) error {
+	var in struct {
+		Handle      string `json:"handle"`
+		DisplayName string `json:"display_name"`
+		Reason      string `json:"reason"`
+		Note        string `json:"note"`
+	}
+	if err := httpx.Decode(w, r, &in); err != nil {
+		return err
+	}
+	if err := h.Svc.Rename(r.Context(), httpx.Me(r), chi.URLParam(r, "id"), in.Handle, in.DisplayName, in.Reason, in.Note); err != nil {
 		return err
 	}
 	return httpx.NoContent(w)

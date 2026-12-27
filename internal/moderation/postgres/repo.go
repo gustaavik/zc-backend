@@ -4,6 +4,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"zencial/internal/core"
 	"zencial/internal/moderation"
@@ -174,6 +175,21 @@ func (r Repo) Warn(ctx context.Context, by, user string, x moderation.Sanction) 
 		return moderation.Contact{}, err
 	}
 	return contact(ctx, r.DB, user)
+}
+
+func (r Repo) Rename(ctx context.Context, by, user, handle, name string, x moderation.Sanction) (c moderation.Contact, err error) {
+	err = r.DB.Tx(ctx, func(tx pg.DB) error {
+		var was string
+		// ::text because citext would miss a change of only upper or lower case
+		if err := tx.QueryRow(ctx, `update users set handle = $2::text, display_name = $3::text
+			where id = $1 and (handle::text, display_name) is distinct from ($2::text, $3::text)
+			returning email::text, locale, old.display_name || ' (@' || old.handle::text || ')'`, user, handle, name).Scan(&c.Email, &c.Locale, &was); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, addSanction, user, by, x.Kind, x.Reason, strings.TrimSpace(was+" → "+x.NewName+"\n"+x.Note), nil)
+		return err
+	})
+	return
 }
 
 // openOrder is true when listing id (a column) is being bought: it has to stay until the order is done.

@@ -52,6 +52,8 @@ func TestSanctioned(t *testing.T) {
 		{"en", Sanction{Kind: "suspension", Reason: "harassment", Until: &until}, []string{"3 January 2027", "threats"}},
 		{"en", Sanction{Kind: "suspension", Reason: "name"}, []string{"no longer log in", "name are hidden"}},
 		{"da", Sanction{Kind: "warning", Reason: "other", Note: "Pas på"}, []string{"advarsel", "Pas på"}},
+		{"da", Sanction{Kind: "renamed", Reason: "name", NewName: "Bo (@bo_1)"}, []string{"Bo (@bo_1)", "upassende navn", "legal@zencial.net"}},
+		{"en", Sanction{Kind: "renamed", Reason: "other", Note: "Too long", NewName: "Bo (@bo_1)"}, []string{"now Bo (@bo_1)", "Too long"}},
 		{"en", Sanction{Kind: "content_removed"}, []string{"removed your posts"}},
 	} {
 		_, body := s.sanctioned(c.locale, c.x)

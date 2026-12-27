@@ -98,7 +98,7 @@ var reasons = map[string][2]string{ // reason → da, en
 	"other":      {"andet, der bryder vores vilkår", "something else that breaks our terms"},
 }
 
-// sanctioned is the statement of reasons (DSA art. 17) to someone who is warned or suspended, or whose content is all removed.
+// sanctioned is the statement of reasons (DSA art. 17) to someone who is warned, renamed or suspended, or whose content is all removed.
 func (s *Service) sanctioned(locale string, x Sanction) (subject, body string) {
 	en := locale == "en"
 	pick := func(da, eng string) string {
@@ -117,6 +117,10 @@ func (s *Service) sanctioned(locale string, x Sanction) (subject, body string) {
 		subject = pick("Zencial: dit indhold er fjernet", "Zencial: your content was removed")
 		what = pick("Vi har fjernet dine opslag, kommentarer, annoncer og begivenheder på Zencial. En moderator vurderede, at de bryder vores vilkår eller loven.",
 			"We removed your posts, comments, listings and events on Zencial. A moderator found that they break our terms or the law.")
+	case x.Kind == "renamed":
+		subject = pick("Zencial: dit navn er ændret", "Zencial: your name was changed")
+		what = fmt.Sprintf(pick("En moderator har ændret dit navn på Zencial. Du hedder nu %s.",
+			"A moderator changed your name on Zencial. It is now %s."), x.NewName)
 	case x.Until != nil:
 		subject = pick("Zencial: din konto er suspenderet", "Zencial: your account is suspended")
 		what = fmt.Sprintf(pick("Du kan ikke logge ind på Zencial før den %s. Derefter virker din konto igen.",
