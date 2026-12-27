@@ -70,6 +70,27 @@ func TestEditTurnsAndThenCuts(t *testing.T) {
 	}
 }
 
+func TestEditedGIFStillMoves(t *testing.T) {
+	in, out := filepath.Join(t.TempDir(), "in.gif"), filepath.Join(t.TempDir(), "out.webp")
+	if msg, err := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=d=1:r=5:s=200x100", in).CombinedOutput(); err != nil {
+		t.Skipf("ffmpeg can't make the test GIF: %v: %s", err, msg)
+	}
+	if err := (Transcoder{}).ToWebP(t.Context(), in, out, true, &media.Edit{Turns: 1, Y: 0.25, Width: 1, Height: 0.5}); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// WebP: one ANMF chunk per frame; VP8X holds the size minus one, in 24 bits
+	if n := bytes.Count(b, []byte("ANMF")); n != 5 {
+		t.Errorf("%d frames", n)
+	}
+	if i := bytes.Index(b, []byte("VP8X")); i < 0 || int(b[i+12])+1 != 100 || int(b[i+15])+1 != 100 {
+		t.Errorf("wrong size: % x", b[:min(len(b), 40)])
+	}
+}
+
 // clip makes a one second test video; args come after the inputs.
 func clip(t *testing.T, size, name string, args ...string) string {
 	t.Helper()

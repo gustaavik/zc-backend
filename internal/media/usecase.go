@@ -112,16 +112,13 @@ func (s *Service) uploadImage(ctx context.Context, ownerID, path, mime string, s
 	case <-ctx.Done():
 		return Media{}, ctx.Err()
 	}
-	if mime == "image/gif" {
-		edit = nil // no client edits these, and their size below is taken from the upload
-	}
 	out := path + ".webp"
 	defer os.Remove(out)
 	if err := s.Codec.ToWebP(ctx, path, out, mime == "image/gif", edit); err != nil {
 		slog.Warn("image convert failed", "err", err)
 		return Media{}, core.Invalid("media_type")
 	}
-	w, h := fit(p.Width, p.Height, 2048)
+	w, h := fit(edit.size(p.Width, p.Height))
 	// Phone photos are often stored sideways with an EXIF rotation, which the conversion applies: measure the result.
 	// GIFs have no EXIF, and production's ffprobe can't read the animated WebP they become.
 	if mime != "image/gif" {
@@ -139,15 +136,16 @@ func (s *Service) uploadImage(ctx context.Context, ownerID, path, mime string, s
 	return m, err
 }
 
-// fit scales w×h down so neither side exceeds max.
-func fit(w, h, max int) (int, int) {
-	if w <= max && h <= max {
+// fit scales w×h down so neither side exceeds 2048.
+func fit(w, h int) (int, int) {
+	const limit = 2048
+	if w <= limit && h <= limit {
 		return w, h
 	}
 	if w >= h {
-		return max, h * max / w
+		return limit, max(1, h*limit/w)
 	}
-	return w * max / h, max
+	return max(1, w*limit/h), limit
 }
 
 func (s *Service) putFile(ctx context.Context, key, contentType, path string) error {

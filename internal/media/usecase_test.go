@@ -83,6 +83,27 @@ func TestRotatedPhotoKeepsItsShownSize(t *testing.T) {
 	}
 }
 
+// Production's ffprobe can't read animated WebP, so a GIF's size is worked out from the edit.
+func TestEditedGIFGetsItsNewSize(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "gif")
+	if err := os.WriteFile(path, []byte("GIF89a"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := &Service{Codec: sidewaysCodec{}, Blobs: noBlobs{}, Repo: noRepo{}} // 4000×3000
+	for _, c := range []struct {
+		edit *Edit
+		w, h int
+	}{
+		{nil, 2048, 1536},
+		{&Edit{Turns: 1, X: 0.1, Width: 0.5, Height: 0.25}, 1500, 1000},
+	} {
+		m, err := s.Upload(context.Background(), "u", path, 6, c.edit)
+		if err != nil || m.Width != c.w || m.Height != c.h {
+			t.Errorf("%+v: %dx%d, %v", c.edit, m.Width, m.Height, err)
+		}
+	}
+}
+
 type trashRepo struct {
 	Repository
 	trash []string
