@@ -25,7 +25,7 @@ func TestUploadRefusesPixelBombs(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := &Service{Codec: bigCodec{}}
-	_, err := s.Upload(context.Background(), "u", path, 8)
+	_, err := s.Upload(context.Background(), "u", path, 8, nil)
 	if err == nil || err.Error() != core.Invalid("image_too_large").Error() {
 		t.Fatalf("got %v", err)
 	}
@@ -40,7 +40,7 @@ func (sidewaysCodec) Probe(_ context.Context, path string) (Probe, error) {
 	}
 	return Probe{Width: 4000, Height: 3000}, nil
 }
-func (sidewaysCodec) ToWebP(_ context.Context, _, out string, _ bool) error {
+func (sidewaysCodec) ToWebP(_ context.Context, _, out string, _ bool, _ *Edit) error {
 	return os.WriteFile(out, []byte("x"), 0o600)
 }
 
@@ -56,7 +56,7 @@ func TestUploadTellsHEICFromVideo(t *testing.T) {
 			t.Fatal(err)
 		}
 		s := &Service{Codec: sidewaysCodec{}, Blobs: noBlobs{}, Repo: noRepo{}}
-		m, err := s.Upload(context.Background(), "u", path, int64(len(head)))
+		m, err := s.Upload(context.Background(), "u", path, int64(len(head)), nil)
 		if err != nil || m.Kind != kind {
 			t.Errorf("%q: got %q, %v", head, m.Kind, err)
 		}
@@ -77,9 +77,30 @@ func TestRotatedPhotoKeepsItsShownSize(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := &Service{Codec: sidewaysCodec{}, Blobs: noBlobs{}, Repo: noRepo{}}
-	m, err := s.Upload(context.Background(), "u", path, 4)
+	m, err := s.Upload(context.Background(), "u", path, 4, nil)
 	if err != nil || m.Width != 1536 || m.Height != 2048 {
 		t.Fatalf("%dx%d, %v", m.Width, m.Height, err)
+	}
+}
+
+// Production's ffprobe can't read animated WebP, so a GIF's size is worked out from the edit.
+func TestEditedGIFGetsItsNewSize(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "gif")
+	if err := os.WriteFile(path, []byte("GIF89a"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := &Service{Codec: sidewaysCodec{}, Blobs: noBlobs{}, Repo: noRepo{}} // 4000×3000
+	for _, c := range []struct {
+		edit *Edit
+		w, h int
+	}{
+		{nil, 2048, 1536},
+		{&Edit{Turns: 1, X: 0.1, Width: 0.5, Height: 0.25}, 1500, 1000},
+	} {
+		m, err := s.Upload(context.Background(), "u", path, 6, c.edit)
+		if err != nil || m.Width != c.w || m.Height != c.h {
+			t.Errorf("%+v: %dx%d, %v", c.edit, m.Width, m.Height, err)
+		}
 	}
 }
 

@@ -42,8 +42,8 @@ func newKey(prefix string) string {
 }
 
 // Upload stores the file at path (a temp file the caller removes).
-// Images are converted right away; videos are queued for the worker.
-func (s *Service) Upload(ctx context.Context, ownerID, path string, size int64) (Media, error) {
+// Images are converted right away; videos are queued for the worker. edit is for photos, and nil for none.
+func (s *Service) Upload(ctx context.Context, ownerID, path string, size int64, edit *Edit) (Media, error) {
 	head := make([]byte, 512)
 	f, err := os.Open(path)
 	if err != nil {
@@ -60,7 +60,7 @@ func (s *Service) Upload(ctx context.Context, ownerID, path string, size int64) 
 		if size > MaxImageBytes {
 			return Media{}, core.Invalid("file_too_large")
 		}
-		return s.uploadImage(ctx, ownerID, path, mime, size)
+		return s.uploadImage(ctx, ownerID, path, mime, size, edit)
 	}
 	if size > MaxVideoBytes {
 		return Media{}, core.Invalid("file_too_large")
@@ -98,7 +98,7 @@ func (s *Service) UploadBlob(ctx context.Context, ownerID, path string, size int
 	return m, err
 }
 
-func (s *Service) uploadImage(ctx context.Context, ownerID, path, mime string, size int64) (Media, error) {
+func (s *Service) uploadImage(ctx context.Context, ownerID, path, mime string, size int64, edit *Edit) (Media, error) {
 	p, err := s.Codec.Probe(ctx, path)
 	if err != nil {
 		return Media{}, core.Invalid("media_type")
@@ -114,11 +114,11 @@ func (s *Service) uploadImage(ctx context.Context, ownerID, path, mime string, s
 	}
 	out := path + ".webp"
 	defer os.Remove(out)
-	if err := s.Codec.ToWebP(ctx, path, out, mime == "image/gif"); err != nil {
+	if err := s.Codec.ToWebP(ctx, path, out, mime == "image/gif", edit); err != nil {
 		slog.Warn("image convert failed", "err", err)
 		return Media{}, core.Invalid("media_type")
 	}
-	w, h := fit(p.Width, p.Height, 2048)
+	w, h := fit(edit.size(p.Width, p.Height))
 	// Phone photos are often stored sideways with an EXIF rotation, which the conversion applies: measure the result.
 	// GIFs have no EXIF, and production's ffprobe can't read the animated WebP they become.
 	if mime != "image/gif" {
@@ -136,15 +136,16 @@ func (s *Service) uploadImage(ctx context.Context, ownerID, path, mime string, s
 	return m, err
 }
 
-// fit scales w×h down so neither side exceeds max.
-func fit(w, h, max int) (int, int) {
-	if w <= max && h <= max {
+// fit scales w×h down so neither side exceeds 2048.
+func fit(w, h int) (int, int) {
+	const limit = 2048
+	if w <= limit && h <= limit {
 		return w, h
 	}
 	if w >= h {
-		return max, h * max / w
+		return limit, max(1, h*limit/w)
 	}
-	return w * max / h, max
+	return max(1, w*limit/h), limit
 }
 
 func (s *Service) putFile(ctx context.Context, key, contentType, path string) error {

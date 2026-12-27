@@ -64,12 +64,38 @@ type Probe struct {
 	Duration      float64
 }
 
+// Edit turns a picture clockwise by quarter turns and then cuts out a part, given as fractions of the turned picture.
+// Clients do this themselves when they can. They can't for a GIF, which would stop moving, or in browsers that don't let
+// a page read its own canvas, such as LibreWolf and Tor.
+type Edit struct {
+	Turns               int
+	X, Y, Width, Height float64
+}
+
+// Valid also refuses NaN, which fails every comparison.
+func (e Edit) Valid() bool {
+	const slack = 1e-6 // rounding in the browser
+	return e.Turns >= 0 && e.Turns <= 3 && e.X >= 0 && e.Y >= 0 && e.Width > 0 && e.Height > 0 &&
+		e.X+e.Width <= 1+slack && e.Y+e.Height <= 1+slack
+}
+
+// size is what the edit leaves of a w×h picture; nil leaves all of it.
+func (e *Edit) size(w, h int) (int, int) {
+	if e == nil {
+		return w, h
+	}
+	if e.Turns%2 == 1 {
+		w, h = h, w
+	}
+	return max(1, int(float64(w)*e.Width+0.5)), max(1, int(float64(h)*e.Height+0.5))
+}
+
 // Transcoder inspects and converts files on local disk.
 type Transcoder interface {
 	// Probe fails for anything it can't read as video (images count as one frame), which is the real type check.
 	Probe(ctx context.Context, path string) (Probe, error)
-	// ToWebP resizes to at most 2048px and strips all metadata (EXIF GPS etc.).
-	ToWebP(ctx context.Context, in, out string, animated bool) error
+	// ToWebP makes the edit, if there is one, resizes to at most 2048px and strips all metadata (EXIF GPS etc.).
+	ToWebP(ctx context.Context, in, out string, animated bool, edit *Edit) error
 	ToMP4(ctx context.Context, in, out string) error
 	Poster(ctx context.Context, in, out string) error
 }
