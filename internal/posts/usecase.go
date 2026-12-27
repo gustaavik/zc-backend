@@ -214,7 +214,8 @@ func (s *Service) Get(ctx context.Context, viewer, id string) (Post, error) {
 	return s.Repo.Get(ctx, viewer, id)
 }
 
-func (s *Service) Edit(ctx context.Context, user, id, body string) (Post, error) {
+// Edit changes the text and, unless mediaIDs is nil, the order of the media: the same files, none added or left out.
+func (s *Service) Edit(ctx context.Context, user, id, body string, mediaIDs []string) (Post, error) {
 	m, err := s.visible(ctx, user, id)
 	if err != nil {
 		return Post{}, err
@@ -223,11 +224,14 @@ func (s *Service) Edit(ctx context.Context, user, id, body string) (Post, error)
 		return Post{}, core.ErrForbidden
 	}
 	body = strings.TrimSpace(body)
+	p, err := s.Repo.Get(ctx, user, id)
+	if err != nil {
+		return Post{}, err
+	}
+	if mediaIDs != nil && !sameMedia(p.Media, mediaIDs) {
+		return Post{}, core.Invalid("media_invalid")
+	}
 	if body == "" { // fine only when something else is left to show
-		p, err := s.Repo.Get(ctx, user, id)
-		if err != nil {
-			return Post{}, err
-		}
 		if p.Poll != nil { // the body is its question
 			return Post{}, core.Invalid("poll_invalid")
 		}
@@ -235,10 +239,20 @@ func (s *Service) Edit(ctx context.Context, user, id, body string) (Post, error)
 			return Post{}, core.Invalid("post_empty")
 		}
 	}
-	if err := s.Repo.UpdateBody(ctx, id, body); err != nil {
+	if err := s.Repo.Update(ctx, id, body, mediaIDs); err != nil {
 		return Post{}, err
 	}
 	return s.Repo.Get(ctx, user, id)
+}
+
+// sameMedia is true when ids are exactly the media, in any order.
+func sameMedia(media []core.MediaRef, ids []string) bool {
+	have := make([]string, len(media))
+	for i, m := range media {
+		have[i] = m.ID
+	}
+	slices.Sort(have)
+	return slices.Equal(have, slices.Sorted(slices.Values(ids)))
 }
 
 // Delete is allowed for the author, the target's moderators and admins.

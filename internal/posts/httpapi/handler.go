@@ -81,11 +81,14 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (h *Handler) edit(w http.ResponseWriter, r *http.Request) error {
-	var in struct{ Body string }
+	var in struct {
+		Body     string   `json:"body"`
+		MediaIDs []string `json:"media_ids"`
+	}
 	if err := httpx.Decode(w, r, &in); err != nil {
 		return err
 	}
-	p, err := h.Svc.Edit(r.Context(), httpx.Me(r), chi.URLParam(r, "id"), in.Body)
+	p, err := h.Svc.Edit(r.Context(), httpx.Me(r), chi.URLParam(r, "id"), in.Body, in.MediaIDs)
 	if err != nil {
 		return err
 	}

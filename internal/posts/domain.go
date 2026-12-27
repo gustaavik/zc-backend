@@ -130,7 +130,8 @@ type Repository interface {
 	Vote(ctx context.Context, user, postID string, choice int) (open bool, err error)
 	OwnsMedia(ctx context.Context, user string, ids []string) (bool, error)
 	Create(ctx context.Context, p NewPost) (string, error)
-	UpdateBody(ctx context.Context, id, body string) error
+	// Update saves a new body and the order of the post's media; nil mediaIDs keeps the order.
+	Update(ctx context.Context, id, body string, mediaIDs []string) error
 	Delete(ctx context.Context, id string) error
 
 	Comments(ctx context.Context, viewer, postID string, after *string, limit int) ([]Comment, error)
