@@ -27,10 +27,12 @@ func Revoked(a string) string {
 // NameHidden is true while user a (users aliased a) is revoked because of their name.
 func NameHidden(a string) string { return `(` + a + `.name_hidden and ` + Revoked(a) + `)` }
 
-// Blocked is true when either of users a and b (columns or params) has blocked the other.
+// Blocked is true when users a and b (columns or params) must not see or reach each other: either has blocked the other,
+// or has asked to be deleted.
 func Blocked(a, b string) string {
-	return `exists (select 1 from blocks bl where (bl.blocker_id = ` + a + ` and bl.blocked_id = ` + b + `)
-		or (bl.blocker_id = ` + b + ` and bl.blocked_id = ` + a + `))`
+	return `(exists (select 1 from blocks bl where (bl.blocker_id = ` + a + ` and bl.blocked_id = ` + b + `)
+		or (bl.blocker_id = ` + b + ` and bl.blocked_id = ` + a + `))
+		or exists (select 1 from users du where du.id in (` + a + `, ` + b + `) and du.deletion_requested_at is not null))`
 }
 
 // Supporter is true when user a (users aliased a) has a paid membership and shows it.

@@ -22,6 +22,8 @@ type Handler struct {
 func (h *Handler) Routes(r chi.Router) {
 	r.Get("/me/export", h.export)
 	r.Delete("/me", httpx.Handler(h.erase).ServeHTTP)
+	r.Get("/admin/deletions", httpx.Handler(h.waiting).ServeHTTP)
+	r.Delete("/admin/users/{id}", httpx.Handler(h.eraseNow).ServeHTTP)
 }
 
 type zipArchive struct{ zw *zip.Writer }
@@ -56,5 +58,32 @@ func (h *Handler) erase(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	authhttp.ClearSession(w, h.SecureCookie)
+	return httpx.NoContent(w)
+}
+
+type waiting struct {
+	httpx.User
+	Email     string    `json:"email"`
+	DeletesAt time.Time `json:"deletes_at"`
+}
+
+func (h *Handler) waiting(w http.ResponseWriter, r *http.Request) error {
+	xs, err := h.Svc.Waiting(r.Context(), httpx.Me(r))
+	if err != nil {
+		return err
+	}
+	return httpx.OK(w, httpx.Map(xs, func(x gdpr.Waiting) waiting {
+		return waiting{httpx.UserOf(x.User), x.Email, x.RequestedAt.Add(gdpr.Grace)}
+	}))
+}
+
+func (h *Handler) eraseNow(w http.ResponseWriter, r *http.Request) error {
+	var in struct{ Handle string }
+	if err := httpx.Decode(w, r, &in); err != nil {
+		return err
+	}
+	if err := h.Svc.EraseNow(r.Context(), httpx.Me(r), chi.URLParam(r, "id"), in.Handle); err != nil {
+		return err
+	}
 	return httpx.NoContent(w)
 }

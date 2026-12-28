@@ -215,14 +215,16 @@ func run() error {
 		}
 		go paymentSvc.RunDeadlines(ctx)
 	}
-	gdprSvc := &gdpr.Service{Repo: gdprpg.Repo{DB: db}, Blobs: blobs}
+	legal := env("LEGAL_EMAIL", "legal@zencial.net")
+	gdprSvc := &gdpr.Service{Repo: gdprpg.Repo{DB: db}, Blobs: blobs, Mail: authSvc.Mail, BaseURL: baseURL, Contact: legal, Disconnect: hub.Close}
+	go gdprSvc.RunPurge(ctx)
 	var members *memberhttp.Handler
 	if secret := os.Getenv("MEMBERSHIP_WEBHOOK_SECRET"); secret != "" {
 		key := os.Getenv("STRIPE_SECRET_KEY")
 		if key == "" {
 			return errors.New("MEMBERSHIP_WEBHOOK_SECRET is set, so STRIPE_SECRET_KEY must be too")
 		}
-		svc := &membership.Service{Repo: memberpg.Repo{DB: db}, Mail: authSvc.Mail, BaseURL: baseURL, Contact: env("LEGAL_EMAIL", "legal@zencial.net"),
+		svc := &membership.Service{Repo: memberpg.Repo{DB: db}, Mail: authSvc.Mail, BaseURL: baseURL, Contact: legal,
 			Gateway: memberstripe.Gateway{Client: stripeapi.NewClient(key), WebhookSecret: secret, TaxRate: os.Getenv("MEMBERSHIP_TAX_RATE")}}
 		members, gdprSvc.Billing = &memberhttp.Handler{Svc: svc}, svc
 	}
@@ -269,7 +271,7 @@ func run() error {
 			(&messagehttp.Handler{Svc: &messages.Service{Repo: messagepg.Repo{DB: db}, Live: messagehttp.Live{Hub: hub}, Push: pushSvc}}).Routes(r)
 			(&gdprhttp.Handler{Svc: gdprSvc, SecureCookie: secure}).Routes(r)
 			(&moderationhttp.Handler{Svc: &moderation.Service{Repo: moderationpg.Repo{DB: db}, Blobs: blobs, Disconnect: hub.Close,
-				Mail: authSvc.Mail, BaseURL: baseURL, Contact: env("LEGAL_EMAIL", "legal@zencial.net")}}).Routes(r)
+				Mail: authSvc.Mail, BaseURL: baseURL, Contact: legal}}).Routes(r)
 			(&invitehttp.Handler{Svc: &invites.Service{Repo: invitepg.Repo{DB: db}}}).Routes(r)
 			(&analyticshttp.Handler{Svc: &analytics.Service{Repo: activity, Online: hub.Users}}).Routes(r)
 			(&pushhttp.Handler{Svc: pushSvc}).Routes(r)
