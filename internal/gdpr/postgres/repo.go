@@ -5,12 +5,14 @@ import (
 	"context"
 	"maps"
 	"slices"
+	"time"
 
+	"zencial/internal/core"
 	"zencial/internal/gdpr"
 	"zencial/internal/platform/pg"
 )
 
-type Repo struct{ DB pg.DB }
+type Repo struct{ pg.DB } // embedded for IsAdmin
 
 var _ gdpr.Repository = Repo{}
 
@@ -63,10 +65,46 @@ func (r Repo) Media(ctx context.Context, user string) ([]gdpr.StoredMedia, error
 	}, `select id, coalesce(out_key, key), mime from media where owner_id = $1 and status = 'ready'`, user)
 }
 
-func (r Repo) Account(ctx context.Context, user string) (handle string, open bool, err error) {
-	err = r.DB.QueryRow(ctx, `select handle, exists (select 1 from order_state where $1 in (buyer_id, seller_id)
-		and status in ('pending', 'paid', 'shipped')) from users where id = $1`, user).Scan(&handle, &open)
+// openOrder is true when user (a column or param) is in the middle of buying or selling something.
+func openOrder(user string) string {
+	return `exists (select 1 from order_state where ` + user + ` in (buyer_id, seller_id) and status in ('pending', 'paid', 'shipped'))`
+}
+
+func (r Repo) Account(ctx context.Context, user string) (a gdpr.Account, err error) {
+	err = r.DB.QueryRow(ctx, `select handle, email::text, locale, `+openOrder("$1")+`, deletion_requested_at is not null
+		from users where id = $1`, user).Scan(&a.Handle, &a.Email, &a.Locale, &a.OpenOrders, &a.Waiting)
 	return
+}
+
+func (r Repo) RequestDeletion(ctx context.Context, user string) error {
+	return r.DB.Tx(ctx, func(tx pg.DB) error {
+		if _, err := tx.Exec(ctx, `update users set deletion_requested_at = now(), supporter_until = null where id = $1`, user); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `delete from sessions where user_id = $1`, user); err != nil {
+			return err
+		}
+		// The Stripe customer is gone, so if they come back a new membership needs a new one.
+		if _, err := tx.Exec(ctx, `delete from memberships where user_id = $1`, user); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `delete from community_members where user_id = $1 and role = 'member'
+			and community_id = (select id from communities where slug = $2)`, user, core.SupporterCommunity)
+		return err
+	})
+}
+
+func (r Repo) Waiting(ctx context.Context) ([]gdpr.Waiting, error) {
+	return pg.List(ctx, r.DB, func(row pg.Row) (w gdpr.Waiting, err error) {
+		// The real name last, over the one UserCols may hide.
+		return w, row.Scan(append(pg.UserDest(&w.User), &w.Email, &w.RequestedAt, &w.User.Handle, &w.User.DisplayName)...)
+	}, `select `+pg.UserCols("u")+`, u.email::text, u.deletion_requested_at, u.handle, u.display_name
+		from users u where u.deletion_requested_at is not null order by u.deletion_requested_at`)
+}
+
+// Purge is one statement, so a login at the same moment either cancels in time or finds no account.
+func (r Repo) Purge(ctx context.Context, before time.Time) (int64, error) {
+	return r.DB.Exec(ctx, `delete from users where deletion_requested_at < $1 and not `+openOrder("users.id"), before)
 }
 
 func (r Repo) BlobKeys(ctx context.Context, user string) ([]string, error) {
